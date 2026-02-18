@@ -1653,17 +1653,27 @@ bool EditorPresenter::isPointEditable(const PixelPoint &point) const
         return false;
     }
 
+    const QString coreBaseId = m_session.project.firstLayerIdByKind(QStringLiteral("Base"));
+    const QString coreOverlayId = m_session.project.firstLayerIdByKind(QStringLiteral("Overlay"));
+    const bool isCoreBaseLayer = (layer->kind == QStringLiteral("Base") && layer->id == coreBaseId);
+    const bool isCoreOverlayLayer = (layer->kind == QStringLiteral("Overlay") && layer->id == coreOverlayId);
+
     if (layer->kind == QStringLiteral("Base")) {
-        if (!isPointInLayer(point, LayerType::Base) || !m_session.editorState.layer.baseVisible) {
+        if (!m_session.editorState.layer.baseVisible) {
+            return false;
+        }
+        if (isCoreBaseLayer && !isPointInLayer(point, LayerType::Base)) {
             return false;
         }
     } else if (layer->kind == QStringLiteral("Overlay")) {
-        if (!isPointInLayer(point, LayerType::Overlay) || !m_session.editorState.layer.overlayVisible) {
+        if (!m_session.editorState.layer.overlayVisible) {
+            return false;
+        }
+        if (isCoreOverlayLayer && !isPointInLayer(point, LayerType::Overlay)) {
             return false;
         }
     } else if (layer->kind == QStringLiteral("Both")) {
-        if ((!isPointInLayer(point, LayerType::Base) && !isPointInLayer(point, LayerType::Overlay))
-            || (!m_session.editorState.layer.baseVisible && !m_session.editorState.layer.overlayVisible)) {
+        if (!m_session.editorState.layer.baseVisible && !m_session.editorState.layer.overlayVisible) {
             return false;
         }
     } else {

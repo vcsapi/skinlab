@@ -44,8 +44,6 @@ Item {
     property string toolSizeInputText: "1"
     property bool editingToleranceValue: false
     property string toleranceInputText: "0"
-    property bool skipLayerDeleteConfirmation: false
-    property string pendingDeleteLayerLabel: ""
     readonly property var shortcutsHelpEntries: [
         { key: "Ctrl+?", action: "Show shortcuts panel" },
         { key: "Ctrl+Z", action: "Undo" },
@@ -56,7 +54,7 @@ Item {
         { key: "Up / Down", action: "Select previous/next layer" },
         { key: "Ctrl+Up / Ctrl+Down", action: "Move selected layer up/down" },
         { key: "[ / ]", action: "Move selected layer to top/bottom" },
-        { key: "Left / Right", action: "Switch Layers/Settings/History tabs" },
+        { key: "Left / Right", action: "Switch Layers/Settings tabs" },
         { key: "Ctrl+F", action: "Switch to Fill tool" },
         { key: "Ctrl++ / Ctrl+-", action: "Zoom in/out" },
         { key: "X", action: "Swap primary/secondary colors" }
@@ -291,13 +289,7 @@ Item {
         if (selected.locked) {
             return
         }
-        pendingDeleteLayerLabel = String(selected.label || "layer")
-        if (skipLayerDeleteConfirmation) {
-            deleteSelectedLayer()
-            return
-        }
-        doNotShowDeleteLayerConfirm.checked = false
-        deleteLayerConfirmDialog.open()
+        deleteSelectedLayer()
     }
 
     function deleteSelectedLayer() {
@@ -366,7 +358,7 @@ Item {
     }
 
     function switchStatusTabByOffset(offset) {
-        var count = 3
+        var count = 2
         var next = (statusTabIndex + offset) % count
         if (next < 0) {
             next += count
@@ -774,36 +766,6 @@ Item {
                         Math.round(secondaryColor.g * 255),
                         Math.round(secondaryColor.b * 255),
                         Math.round(secondaryColor.a * 255))
-        }
-    }
-
-    Dialog {
-        id: deleteLayerConfirmDialog
-        title: "Delete Layer"
-        modal: true
-        standardButtons: Dialog.Yes | Dialog.No
-        anchors.centerIn: Overlay.overlay
-
-        onAccepted: {
-            if (doNotShowDeleteLayerConfirm.checked) {
-                skipLayerDeleteConfirmation = true
-            }
-            deleteSelectedLayer()
-            returnKeyboardFocusToEditor()
-        }
-        onRejected: returnKeyboardFocusToEditor()
-
-        contentItem: ColumnLayout {
-            spacing: 10
-            Text {
-                text: "Delete \"" + pendingDeleteLayerLabel + "\"?"
-                color: "#EDEDED"
-                wrapMode: Text.WordWrap
-            }
-            CheckBox {
-                id: doNotShowDeleteLayerConfirm
-                text: "Do not show anymore"
-            }
         }
     }
 
@@ -1586,66 +1548,241 @@ Item {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 268
-                        color: "#2A2A2A"
+                        color: "#151515"
                         antialiasing: false
 
-                        ColumnLayout {
+                        Rectangle {
+                            id: previewViewport
                             anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 6
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: width * (2 / 3)
-                                color: "#1E1E1E"
-                                antialiasing: false
-
-                                View3D {
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    environment: SceneEnvironment {
-                                        backgroundMode: SceneEnvironment.Color
-                                        clearColor: "#151515"
-                                    }
-
-                                    PerspectiveCamera {
-                                        id: previewCamera
-                                        position: Qt.vector3d(0, 42, 220)
-                                        eulerRotation.x: -7
-                                        clipNear: 1
-                                        clipFar: 1000
-                                    }
-
-                                    DirectionalLight {
-                                        eulerRotation.x: -35
-                                        eulerRotation.y: 35
-                                        brightness: 1.4
-                                    }
-
-                                    DirectionalLight {
-                                        eulerRotation.x: 40
-                                        eulerRotation.y: -135
-                                        brightness: 0.45
-                                    }
-
-                                    Node {
-                                        id: characterPivot
-                                        y: -54
-                                        scale: Qt.vector3d(42, 42, 42)
-                                        eulerRotation: Qt.vector3d(-6, 28, 0)
-
-                                        NumberAnimation on eulerRotation.y {
-                                            from: 28
-                                            to: 388
-                                            duration: 14000
-                                            loops: Animation.Infinite
-                                            running: true
+                            color: "#151515"
+                            antialiasing: false
+                            property real orbitYaw: 28
+                            property real orbitPitch: -6
+                            property real panX: 0
+                            property real panY: -54
+                            property real cameraDistance: 220
+                            property point lastMousePos: Qt.point(0, 0)
+                            property int dragMode: 0 // 0 none, 1 rotate (RMB), 2 move (MMB)
+                            property bool isPainting3D: false
+                            function applyMaterialFixes(node) {
+                                if (!node) {
+                                    return
+                                }
+                                if (node.pickable !== undefined) {
+                                    node.pickable = true
+                                }
+                                var mats = node.materials
+                                if (mats && mats.length !== undefined) {
+                                    for (var i = 0; i < mats.length; ++i) {
+                                        var mat = mats[i]
+                                        if (mat && mat.cullMode !== undefined) {
+                                            mat.cullMode = Material.BackFaceCulling
                                         }
-
-                                        RuntimeLoader {
-                                            source: Qt.resolvedUrl("../../assets/models/rig.glb")
+                                        if (mat && mat.alphaMode !== undefined) {
+                                            mat.alphaMode = PrincipledMaterial.Mask
+                                        }
+                                        if (mat && mat.alphaCutoff !== undefined) {
+                                            mat.alphaCutoff = 0.5
+                                        }
+                                        if (mat && mat.metalness !== undefined) {
+                                            mat.metalness = 0.0
+                                        }
+                                        if (mat && mat.roughness !== undefined) {
+                                            mat.roughness = 1.0
+                                        }
+                                        if (mat && mat.specularAmount !== undefined) {
+                                            mat.specularAmount = 0.0
+                                        }
+                                        if (mat && mat.baseColorMap !== undefined) {
+                                            mat.baseColorMap = liveSkinTexture
+                                        }
+                                        if (mat && mat.diffuseMap !== undefined) {
+                                            mat.diffuseMap = liveSkinTexture
                                         }
                                     }
+                                }
+                                var kids = node.children
+                                if (kids && kids.length !== undefined) {
+                                    for (var k = 0; k < kids.length; ++k) {
+                                        applyMaterialFixes(kids[k])
+                                    }
+                                }
+                            }
+
+                            function pickTexturePoint(viewX, viewY) {
+                                var result = previewView3D.pick(viewX, viewY)
+                                if (!result || !result.objectHit || !result.uvPosition) {
+                                    return null
+                                }
+                                var textureWidth = 64
+                                var textureHeight = appController.editorPresenter.projectFormat === "64x32" ? 32 : 64
+                                var u = Math.max(0, Math.min(1, result.uvPosition.x))
+                                var v = Math.max(0, Math.min(1, result.uvPosition.y))
+                                var px = Math.max(0, Math.min(textureWidth - 1, Math.floor(u * textureWidth)))
+                                var py = Math.max(0, Math.min(textureHeight - 1, Math.floor((1 - v) * textureHeight)))
+                                return Qt.point(px, py)
+                            }
+
+                            Texture {
+                                id: liveSkinTexture
+                                sourceItem: liveSkinImage
+                                generateMipmaps: false
+                                minFilter: Texture.Nearest
+                                magFilter: Texture.Nearest
+                                mipFilter: Texture.None
+                            }
+
+                            Image {
+                                id: liveSkinImage
+                                visible: false
+                                source: appController.editorPresenter.textureDataUrl
+                                asynchronous: false
+                                retainWhileLoading: true
+                                smooth: false
+                                fillMode: Image.Pad
+                            }
+
+                            Connections {
+                                target: appController.editorPresenter
+                                function onTextureChanged() {
+                                    previewViewport.applyMaterialFixes(characterPivot)
+                                }
+                            }
+
+                            View3D {
+                                id: previewView3D
+                                anchors.fill: parent
+                                environment: SceneEnvironment {
+                                    backgroundMode: SceneEnvironment.Color
+                                    clearColor: "#151515"
+                                }
+
+                                PerspectiveCamera {
+                                    id: previewCamera
+                                    position: Qt.vector3d(0, 42, previewViewport.cameraDistance)
+                                    eulerRotation.x: -7
+                                    clipNear: 1
+                                    clipFar: 1000
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(0, 0, 0)
+                                    brightness: 0.32
+                                    castsShadow: false
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(0, 90, 0)
+                                    brightness: 0.32
+                                    castsShadow: false
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(0, 180, 0)
+                                    brightness: 0.32
+                                    castsShadow: false
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(0, -90, 0)
+                                    brightness: 0.32
+                                    castsShadow: false
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(-90, 0, 0)
+                                    brightness: 0.28
+                                    castsShadow: false
+                                }
+
+                                DirectionalLight {
+                                    eulerRotation: Qt.vector3d(90, 0, 0)
+                                    brightness: 0.28
+                                    castsShadow: false
+                                }
+
+                                Node {
+                                    id: characterPivot
+                                    x: previewViewport.panX
+                                    y: previewViewport.panY
+                                    scale: Qt.vector3d(42, 42, 42)
+                                    eulerRotation: Qt.vector3d(previewViewport.orbitPitch, previewViewport.orbitYaw, 0)
+
+                                    RuntimeLoader {
+                                        id: characterLoader
+                                        source: Qt.resolvedUrl("../../assets/models/rig.glb")
+                                        onStatusChanged: {
+                                            if (status === RuntimeLoader.Success) {
+                                                previewViewport.applyMaterialFixes(characterPivot)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
+                                        if (texPoint) {
+                                            previewViewport.isPainting3D = true
+                                            applyStrokeForSelectedLayer("begin", texPoint.x, texPoint.y)
+                                        } else {
+                                            previewViewport.isPainting3D = false
+                                        }
+                                    } else if (mouse.button === Qt.RightButton) {
+                                        previewViewport.dragMode = 1
+                                    } else if (mouse.button === Qt.MiddleButton) {
+                                        previewViewport.dragMode = 2
+                                    } else {
+                                        previewViewport.dragMode = 0
+                                    }
+                                    previewViewport.lastMousePos = Qt.point(mouse.x, mouse.y)
+                                }
+                                onPositionChanged: function(mouse) {
+                                    if (previewViewport.dragMode === 0) {
+                                        if (previewViewport.isPainting3D && (mouse.buttons & Qt.LeftButton)) {
+                                            var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
+                                            if (texPoint) {
+                                                applyStrokeForSelectedLayer("continue", texPoint.x, texPoint.y)
+                                            }
+                                        }
+                                        return
+                                    }
+                                    var dx = mouse.x - previewViewport.lastMousePos.x
+                                    var dy = mouse.y - previewViewport.lastMousePos.y
+                                    if (previewViewport.dragMode === 1) {
+                                        previewViewport.orbitYaw += dx * 0.45
+                                        previewViewport.orbitPitch = Math.max(-89, Math.min(89, previewViewport.orbitPitch + dy * 0.35))
+                                    } else if (previewViewport.dragMode === 2) {
+                                        previewViewport.panX += dx * 0.4
+                                        previewViewport.panY -= dy * 0.4
+                                    }
+                                    previewViewport.lastMousePos = Qt.point(mouse.x, mouse.y)
+                                }
+                                onReleased: function(mouse) {
+                                    if (previewViewport.isPainting3D) {
+                                        var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
+                                        if (texPoint) {
+                                            applyStrokeForSelectedLayer("end", texPoint.x, texPoint.y)
+                                        }
+                                        previewViewport.isPainting3D = false
+                                    }
+                                    previewViewport.dragMode = 0
+                                }
+                                onCanceled: {
+                                    previewViewport.isPainting3D = false
+                                    previewViewport.dragMode = 0
+                                }
+                                onWheel: function(wheel) {
+                                    var step = wheel.angleDelta.y / 120
+                                    if (step === 0) {
+                                        return
+                                    }
+                                    previewViewport.cameraDistance = Math.max(80, Math.min(700, previewViewport.cameraDistance - step * 12))
+                                    wheel.accepted = true
                                 }
                             }
                         }
@@ -1666,12 +1803,6 @@ Item {
                             text: "Settings"
                             active: statusTabIndex === 1
                             onClicked: statusTabIndex = 1
-                        }
-                        TabButton {
-                            Layout.fillWidth: true
-                            text: "History"
-                            active: statusTabIndex === 2
-                            onClicked: statusTabIndex = 2
                         }
                     }
 
@@ -2280,6 +2411,11 @@ Item {
                                         onToggled: appController.editorPresenter.setShowUvGuide(checked)
                                     }
                                     CheckBox {
+                                        text: "Show Second Layer"
+                                        checked: appController.editorPresenter.overlayLayerVisible
+                                        onToggled: appController.editorPresenter.setOverlayLayerVisible(checked)
+                                    }
+                                    CheckBox {
                                         text: "Hover Pixel Highlight"
                                         checked: editorRoot.hoverPixelHighlightEnabled
                                         onToggled: editorRoot.hoverPixelHighlightEnabled = checked
@@ -2328,16 +2464,6 @@ Item {
                             }
                         }
 
-                        Rectangle {
-                            color: "#2A2A2A"
-                            antialiasing: false
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "History panel disabled"
-                                color: "#CCCCCC"
-                            }
-                        }
                     }
                 }
             }
