@@ -9,12 +9,20 @@
 #include "../services/AutosaveService.h"
 #include "../services/ExportService.h"
 #include "../services/ImportService.h"
+#include "../services/NicknameImportService.h"
 
 #include <QByteArray>
 #include <QBuffer>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
 #include <QRect>
+#include <QSet>
+#include <QUuid>
 #include <QVector>
 
 namespace skinlab {
@@ -30,12 +38,27 @@ struct UvRegion {
     SkinPart part;
 };
 
+static QVector<UvRegion> regionsForFormat(SkinFormat format);
+
 static bool containsPoint(const UvRegion &region, const PixelPoint &point)
 {
     return point.x >= region.x
         && point.y >= region.y
         && point.x < (region.x + region.w)
         && point.y < (region.y + region.h);
+}
+
+static bool findSurfaceRegionForPoint(SkinFormat format, const PixelPoint &point, UvRegion &regionOut)
+{
+    const QVector<UvRegion> regions = regionsForFormat(format);
+    for (const UvRegion &region : regions) {
+        if (!containsPoint(region, point)) {
+            continue;
+        }
+        regionOut = region;
+        return true;
+    }
+    return false;
 }
 
 static QVector<UvRegion> regionsForFormat(SkinFormat format)
@@ -135,6 +158,48 @@ static QVector<UvRegion> regionsForFormat(SkinFormat format)
     return regions;
 }
 
+static QString layerStateJsonFromLayers(const QVector<ProjectLayer> &layers)
+{
+    QJsonArray items;
+    for (const ProjectLayer &layer : layers) {
+        QJsonObject item;
+        const bool forceUnlockedCoreLayer = (layer.kind == QStringLiteral("Base") || layer.kind == QStringLiteral("Overlay"));
+        item["layerId"] = layer.id;
+        item["label"] = layer.name;
+        item["isVisible"] = layer.visible;
+        item["opacityPercent"] = qBound(0, layer.opacityPercent, 100);
+        item["layerKind"] = layer.kind;
+        item["locked"] = forceUnlockedCoreLayer ? false : layer.locked;
+        item["duplicateOfLayerId"] = QString();
+        items.push_back(item);
+    }
+    return QString::fromUtf8(QJsonDocument(items).toJson(QJsonDocument::Compact));
+}
+
+static bool areLayerStacksEqual(const LayerStackState &a, const LayerStackState &b)
+{
+    if (a.selectedLayerId != b.selectedLayerId) {
+        return false;
+    }
+    if (a.layers.size() != b.layers.size()) {
+        return false;
+    }
+    for (int i = 0; i < a.layers.size(); ++i) {
+        const ProjectLayer &left = a.layers.at(i);
+        const ProjectLayer &right = b.layers.at(i);
+        if (left.id != right.id
+            || left.name != right.name
+            || left.kind != right.kind
+            || left.visible != right.visible
+            || left.opacityPercent != right.opacityPercent
+            || left.locked != right.locked
+            || left.texture.toImage() != right.texture.toImage()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }
 
 EditorPresenter::EditorPresenter(QObject *parent)
@@ -188,6 +253,11 @@ int EditorPresenter::brushSize() const
     return m_session.editorState.tool.brushSize;
 }
 
+int EditorPresenter::brushOpacity() const
+{
+    return m_session.editorState.tool.brushOpacityPercent;
+}
+
 bool EditorPresenter::mirrorEnabled() const
 {
     return m_session.editorState.tool.mirrorEnabled;
@@ -210,9 +280,11 @@ int EditorPresenter::tolerance() const
 
 QString EditorPresenter::activeLayer() const
 {
-    return m_session.editorState.layer.activeLayer == LayerType::Base
-        ? QStringLiteral("Base")
-        : QStringLiteral("Overlay");
+    const ProjectLayer *layer = activeProjectLayer();
+    if (layer != nullptr && layer->kind == QStringLiteral("Overlay")) {
+        return QStringLiteral("Overlay");
+    }
+    return QStringLiteral("Base");
 }
 
 bool EditorPresenter::baseLayerVisible() const
@@ -321,6 +393,8 @@ void EditorPresenter::createBlankProject(const QString &name, int format, int mo
     const auto mdl = model == 1 ? SkinModelType::Alex : SkinModelType::Steve;
 
     m_session.project = SkinProject::createBlank(name.trimmed().isEmpty() ? QStringLiteral("My Skin") : name, fmt, mdl);
+    m_session.project.ensureLayerStack();
+    syncLayerStateJsonFromLayers();
     m_session.history.clear();
     m_session.editorState = {};
     m_session.editorState.selection = {};
@@ -346,6 +420,8 @@ bool EditorPresenter::openProject(const QString &directoryPath)
     }
 
     m_session.project = loaded;
+    m_session.project.ensureLayerStack();
+    syncLayerStateJsonFromLayers();
     m_session.history.clear();
     m_session.editorState = {};
     m_session.editorState.selection = {};
@@ -370,8 +446,89 @@ bool EditorPresenter::importPng(const QString &path)
         setError(result.errors.join("\n"));
         return false;
     }
+    return applyImportedProject(imported);
+}
 
-    m_session.project = imported;
+bool EditorPresenter::importPngByNickname(const QString &nickname)
+{
+    const NicknameImportResult remoteImport = NicknameImportService::importByNickname(nickname);
+    if (!remoteImport.ok) {
+        setError(remoteImport.error);
+        return false;
+    }
+
+    SkinProject imported;
+    const ValidationResult result = ImportService::importImage(remoteImport.image, remoteImport.resolvedName, imported);
+    if (!result.ok) {
+        setError(result.errors.join("\n"));
+        return false;
+    }
+
+    return applyImportedProject(imported);
+}
+
+bool EditorPresenter::applyImportedProject(const SkinProject &importedProject)
+{
+    SkinProject imported = importedProject;
+    const QString importedBaseId = imported.firstLayerIdByKind(QStringLiteral("Base"));
+    const QString importedOverlayId = imported.firstLayerIdByKind(QStringLiteral("Overlay"));
+    const ProjectLayer *importedBase = imported.findLayer(importedBaseId);
+    const ProjectLayer *importedOverlay = imported.findLayer(importedOverlayId);
+    const bool canReplaceInPlace = m_hasProject
+        && m_session.project.textureWidth() == imported.textureWidth()
+        && m_session.project.textureHeight() == imported.textureHeight()
+        && importedBase != nullptr
+        && importedOverlay != nullptr;
+
+    if (canReplaceInPlace) {
+        m_session.project.ensureLayerStack();
+        m_session.project.format = imported.format;
+        m_session.project.model = imported.model;
+
+        ProjectLayer *baseLayer = m_session.project.findLayer(m_session.project.firstLayerIdByKind(QStringLiteral("Base")));
+        if (baseLayer == nullptr) {
+            ProjectLayer created;
+            created.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            created.name = QStringLiteral("Base");
+            created.kind = QStringLiteral("Base");
+            created.visible = true;
+            created.opacityPercent = 100;
+            created.locked = false;
+            created.texture = SkinTexture(m_session.project.textureWidth(), m_session.project.textureHeight());
+            m_session.project.layers.push_back(created);
+            baseLayer = &m_session.project.layers.last();
+        }
+
+        ProjectLayer *overlayLayer = m_session.project.findLayer(m_session.project.firstLayerIdByKind(QStringLiteral("Overlay")));
+        if (overlayLayer == nullptr) {
+            ProjectLayer created;
+            created.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            created.name = QStringLiteral("Overlay");
+            created.kind = QStringLiteral("Overlay");
+            created.visible = true;
+            created.opacityPercent = 100;
+            created.locked = false;
+            created.texture = SkinTexture(m_session.project.textureWidth(), m_session.project.textureHeight());
+            m_session.project.layers.push_back(created);
+            overlayLayer = &m_session.project.layers.last();
+        }
+
+        baseLayer->kind = QStringLiteral("Base");
+        overlayLayer->kind = QStringLiteral("Overlay");
+        baseLayer->texture = importedBase->texture;
+        overlayLayer->texture = importedOverlay->texture;
+        m_session.project.selectedLayerId = baseLayer->id;
+        m_session.project.texture = SkinTexture::fromImage(m_session.project.compositedImage());
+    } else {
+        m_session.project = imported;
+        m_session.project.ensureLayerStack();
+        const QString baseLayerId = m_session.project.firstLayerIdByKind(QStringLiteral("Base"));
+        if (!baseLayerId.isEmpty()) {
+            m_session.project.selectedLayerId = baseLayerId;
+        }
+    }
+
+    syncLayerStateJsonFromLayers();
     m_session.history.clear();
     m_session.editorState = {};
     m_session.editorState.selection = {};
@@ -468,7 +625,13 @@ void EditorPresenter::setTool(const QString &tool)
 
 void EditorPresenter::setBrushSize(int size)
 {
-    m_session.editorState.tool.brushSize = qMax(1, size);
+    m_session.editorState.tool.brushSize = qBound(1, size, 256);
+    emit toolChanged();
+}
+
+void EditorPresenter::setBrushOpacity(int percent)
+{
+    m_session.editorState.tool.brushOpacityPercent = qBound(0, percent, 100);
     emit toolChanged();
 }
 
@@ -499,6 +662,29 @@ void EditorPresenter::setFillContiguous(bool enabled)
 void EditorPresenter::setActiveLayer(const QString &layer)
 {
     m_session.editorState.layer.activeLayer = (layer == QStringLiteral("Overlay")) ? LayerType::Overlay : LayerType::Base;
+    const QString wantedKind = (m_session.editorState.layer.activeLayer == LayerType::Overlay)
+        ? QStringLiteral("Overlay")
+        : QStringLiteral("Base");
+    const QString byKind = m_session.project.firstLayerIdByKind(wantedKind);
+    if (!byKind.isEmpty()) {
+        m_session.project.selectedLayerId = byKind;
+    }
+    emit layerStateChanged();
+}
+
+void EditorPresenter::setActiveLayerId(const QString &layerId)
+{
+    if (layerId.isEmpty()) {
+        return;
+    }
+    ProjectLayer *layer = m_session.project.findLayer(layerId);
+    if (layer == nullptr) {
+        return;
+    }
+    m_session.project.selectedLayerId = layerId;
+    m_session.editorState.layer.activeLayer = (layer->kind == QStringLiteral("Overlay"))
+        ? LayerType::Overlay
+        : LayerType::Base;
     emit layerStateChanged();
 }
 
@@ -610,7 +796,7 @@ void EditorPresenter::paintPixel(int x, int y)
     if (!m_hasProject) {
         return;
     }
-    if (x < 0 || y < 0 || x >= m_session.project.texture.width() || y >= m_session.project.texture.height()) {
+    if (x < 0 || y < 0 || x >= m_session.project.textureWidth() || y >= m_session.project.textureHeight()) {
         return;
     }
     applyAt({x, y});
@@ -621,7 +807,11 @@ void EditorPresenter::pickColor(int x, int y)
     if (!m_hasProject) {
         return;
     }
-    m_activeColor = m_session.project.texture.pixel(x, y);
+    const QImage composited = m_session.project.compositedImage();
+    if (x < 0 || y < 0 || x >= composited.width() || y >= composited.height()) {
+        return;
+    }
+    m_activeColor = PixelColor::fromQColor(composited.pixelColor(x, y));
     emit selectedColorChanged(m_activeColor.r, m_activeColor.g, m_activeColor.b, m_activeColor.a);
 }
 
@@ -706,8 +896,12 @@ void EditorPresenter::undo()
         return;
     }
     const EditCommand cmd = m_session.history.undo();
-    m_session.project.texture = SkinTexture::fromImage(cmd.before());
+    applyCommand(cmd, false);
     updateTextureDataUrl();
+    if (cmd.isLayerStackCommand()) {
+        emit layerStateJsonChanged();
+        emit layerStateChanged();
+    }
 }
 
 void EditorPresenter::redo()
@@ -716,8 +910,12 @@ void EditorPresenter::redo()
         return;
     }
     const EditCommand cmd = m_session.history.redo();
-    m_session.project.texture = SkinTexture::fromImage(cmd.after());
+    applyCommand(cmd, true);
     updateTextureDataUrl();
+    if (cmd.isLayerStackCommand()) {
+        emit layerStateJsonChanged();
+        emit layerStateChanged();
+    }
 }
 
 bool EditorPresenter::hasAutosaveSnapshot() const
@@ -738,6 +936,8 @@ bool EditorPresenter::tryRecoverAutosave()
     }
 
     m_session.project = recovered;
+    m_session.project.ensureLayerStack();
+    syncLayerStateJsonFromLayers();
     m_hasProject = true;
     m_session.history.clear();
     m_session.editorState = {};
@@ -759,13 +959,282 @@ void EditorPresenter::clearAutosaveSnapshot()
     AutosaveService::clearSnapshot();
 }
 
+void EditorPresenter::clearSelection()
+{
+    m_session.editorState.selection = {};
+    m_isSelecting = false;
+    m_isMovingSelection = false;
+    emit selectionChanged();
+}
+
 void EditorPresenter::setLayerStateJson(const QString &layerStateJson)
 {
     if (m_session.project.layerStateJson == layerStateJson) {
         return;
     }
+    const LayerStackState beforeState {
+        m_session.project.layers,
+        m_session.project.selectedLayerId,
+        m_session.project.layerStateJson
+    };
     m_session.project.layerStateJson = layerStateJson;
+
+    const QJsonDocument doc = QJsonDocument::fromJson(layerStateJson.toUtf8());
+    if (doc.isArray()) {
+        const QVector<ProjectLayer> existingLayers = m_session.project.layers;
+        QVector<bool> existingUsed(existingLayers.size(), false);
+        QSet<QString> reservedIds;
+
+        const auto matchExistingIndexById = [&](const QString &id) -> int {
+            if (id.isEmpty()) {
+                return -1;
+            }
+            for (int i = 0; i < existingLayers.size(); ++i) {
+                if (!existingUsed[i] && existingLayers.at(i).id == id) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        const auto matchLegacyLockedKindIndex = [&](const QString &id, const QString &kind) -> int {
+            if (!((id == QStringLiteral("base") && kind == QStringLiteral("Base"))
+                  || (id == QStringLiteral("overlay") && kind == QStringLiteral("Overlay")))) {
+                return -1;
+            }
+            for (int i = 0; i < existingLayers.size(); ++i) {
+                const ProjectLayer &candidate = existingLayers.at(i);
+                if (!existingUsed[i]
+                    && candidate.kind == kind) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        const auto matchExistingIndexByKind = [&](const QString &kind) -> int {
+            if (kind != QStringLiteral("Base") && kind != QStringLiteral("Overlay")) {
+                return -1;
+            }
+            for (int i = 0; i < existingLayers.size(); ++i) {
+                const ProjectLayer &candidate = existingLayers.at(i);
+                if (!existingUsed[i]
+                    && candidate.kind == kind) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        const auto matchExistingIndexByPosition = [&](int idx) -> int {
+            if (idx < 0 || idx >= existingLayers.size() || existingUsed[idx]) {
+                return -1;
+            }
+            return idx;
+        };
+        const auto findAnyById = [&](const QString &id) -> ProjectLayer {
+            if (id.isEmpty()) {
+                return {};
+            }
+            for (const ProjectLayer &candidate : existingLayers) {
+                if (candidate.id == id) {
+                    return candidate;
+                }
+            }
+            return {};
+        };
+
+        QVector<ProjectLayer> rebuilt;
+        const QJsonArray arr = doc.array();
+        rebuilt.reserve(arr.size());
+        int logicalIndex = 0;
+        for (const QJsonValue &value : arr) {
+            if (!value.isObject()) {
+                continue;
+            }
+            const QJsonObject obj = value.toObject();
+            QString requestedId = obj.value("layerId").toString();
+            if (requestedId.isEmpty()) {
+                requestedId = obj.value("id").toString();
+            }
+            QString kind = obj.value("layerKind").toString("Both");
+            if (kind != QStringLiteral("Base") && kind != QStringLiteral("Overlay") && kind != QStringLiteral("Both")) {
+                kind = QStringLiteral("Both");
+            }
+
+            int matchedIndex = matchExistingIndexById(requestedId);
+            const bool hasExplicitRequestedId = !requestedId.isEmpty();
+            if (matchedIndex < 0) {
+                matchedIndex = matchLegacyLockedKindIndex(requestedId, kind);
+            }
+            if (matchedIndex < 0) {
+                matchedIndex = matchExistingIndexByKind(kind);
+            }
+            // Position fallback is only for legacy rows that don't carry ids.
+            // With explicit ids, fallback-by-index can leak deleted layer textures.
+            if (matchedIndex < 0 && !hasExplicitRequestedId) {
+                matchedIndex = matchExistingIndexByPosition(logicalIndex);
+            }
+
+            ProjectLayer layer;
+            if (matchedIndex >= 0) {
+                existingUsed[matchedIndex] = true;
+                layer = existingLayers.at(matchedIndex);
+            } else {
+                const QString duplicateOfLayerId = obj.value("duplicateOfLayerId").toString();
+                layer = findAnyById(duplicateOfLayerId);
+                if (layer.id.isEmpty()) {
+                    layer.texture = SkinTexture(m_session.project.textureWidth(), m_session.project.textureHeight());
+                }
+            }
+
+            QString finalId = layer.id;
+            if (!requestedId.isEmpty() && !reservedIds.contains(requestedId)) {
+                finalId = requestedId;
+            }
+            if (finalId.isEmpty()) {
+                finalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            }
+            layer.id = finalId;
+            reservedIds.insert(finalId);
+
+            layer.name = obj.value("label").toString(obj.value("name").toString(layer.name.isEmpty() ? layer.id : layer.name));
+            layer.kind = kind;
+            layer.visible = obj.value("isVisible").toBool(obj.value("visible").toBool(true));
+            layer.opacityPercent = qBound(0,
+                                          obj.value("opacityPercent").toInt(layer.opacityPercent > 0 ? layer.opacityPercent : 100),
+                                          100);
+            layer.locked = (kind == QStringLiteral("Base") || kind == QStringLiteral("Overlay"))
+                ? false
+                : obj.value("locked").toBool(false);
+            if (!layer.texture.isValid()) {
+                layer.texture = SkinTexture(m_session.project.textureWidth(), m_session.project.textureHeight());
+            }
+            rebuilt.push_back(layer);
+            ++logicalIndex;
+        }
+
+        if (rebuilt.isEmpty()) {
+            rebuilt = existingLayers;
+        }
+
+        if (!rebuilt.isEmpty()) {
+            m_session.project.layers = rebuilt;
+            if (m_session.project.findLayer(m_session.project.selectedLayerId) == nullptr) {
+                m_session.project.selectedLayerId = rebuilt.constLast().id;
+            }
+            syncLayerStateJsonFromLayers();
+            const LayerStackState afterState {
+                m_session.project.layers,
+                m_session.project.selectedLayerId,
+                m_session.project.layerStateJson
+            };
+            recordLayerStackCommand(beforeState, afterState);
+            updateTextureDataUrl();
+            emit layerStateChanged();
+        }
+    }
+
     emit layerStateJsonChanged();
+}
+
+void EditorPresenter::setProjectSetupMetadata(const QString &templateId, const QString &templateUsername)
+{
+    if (!m_hasProject) {
+        return;
+    }
+    m_session.project.templateId = templateId.trimmed().isEmpty() ? QStringLiteral("skinlab_default") : templateId.trimmed();
+    m_session.project.templateUsername = templateUsername.trimmed();
+    emit projectChanged();
+}
+
+ProjectLayer *EditorPresenter::activeProjectLayer()
+{
+    return m_session.project.activeLayer();
+}
+
+const ProjectLayer *EditorPresenter::activeProjectLayer() const
+{
+    return m_session.project.activeLayer();
+}
+
+QImage EditorPresenter::compositedImageWithVisibility() const
+{
+    QImage preview(m_session.project.textureWidth(), m_session.project.textureHeight(), QImage::Format_RGBA8888);
+    preview.fill(Qt::transparent);
+    QPainter painter(&preview);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+    for (int i = m_session.project.layers.size() - 1; i >= 0; --i) {
+        const ProjectLayer &layer = m_session.project.layers.at(i);
+        if (!layer.visible || !layer.texture.isValid()) {
+            continue;
+        }
+        int opacity = qBound(0, layer.opacityPercent, 100);
+        if (layer.kind == QStringLiteral("Base")) {
+            if (!m_session.editorState.layer.baseVisible) {
+                continue;
+            }
+            opacity = (opacity * qBound(0, m_session.editorState.layer.baseOpacityPercent, 100)) / 100;
+        } else if (layer.kind == QStringLiteral("Overlay")) {
+            if (!m_session.editorState.layer.overlayVisible) {
+                continue;
+            }
+            opacity = (opacity * qBound(0, m_session.editorState.layer.overlayOpacityPercent, 100)) / 100;
+        }
+        if (opacity <= 0) {
+            continue;
+        }
+        painter.setOpacity(opacity / 100.0);
+        painter.drawImage(0, 0, layer.texture.toImage());
+    }
+    painter.end();
+    return preview;
+}
+
+QVector<PixelDelta> EditorPresenter::computeDiff(const QImage &before, const QImage &after) const
+{
+    QVector<PixelDelta> out;
+    if (before.size() != after.size()) {
+        return out;
+    }
+    out.reserve((before.width() * before.height()) / 10);
+    for (int y = 0; y < before.height(); ++y) {
+        for (int x = 0; x < before.width(); ++x) {
+            const QColor b = before.pixelColor(x, y);
+            const QColor a = after.pixelColor(x, y);
+            if (b == a) {
+                continue;
+            }
+            PixelDelta delta;
+            delta.x = x;
+            delta.y = y;
+            delta.before = PixelColor::fromQColor(b);
+            delta.after = PixelColor::fromQColor(a);
+            out.push_back(delta);
+        }
+    }
+    return out;
+}
+
+void EditorPresenter::applyCommand(const EditCommand &command, bool useAfter)
+{
+    if (!command.isValid()) {
+        return;
+    }
+
+    if (command.isLayerStackCommand()) {
+        const LayerStackState &state = useAfter ? command.afterLayerStack() : command.beforeLayerStack();
+        m_session.project.layers = state.layers;
+        m_session.project.selectedLayerId = state.selectedLayerId;
+        m_session.project.layerStateJson = state.layerStateJson;
+        return;
+    }
+
+    ProjectLayer *layer = m_session.project.findLayer(command.layerId());
+    if (layer == nullptr) {
+        return;
+    }
+    for (const PixelDelta &delta : command.changes()) {
+        layer->texture.setPixel(delta.x, delta.y, useAfter ? delta.after : delta.before);
+    }
 }
 
 void EditorPresenter::applyAt(const PixelPoint &point)
@@ -774,30 +1243,56 @@ void EditorPresenter::applyAt(const PixelPoint &point)
         return;
     }
 
-    const QImage before = m_session.project.texture.toImage();
+    const ToolKind activeTool = m_session.editorState.tool.activeTool;
+    const bool hasSelection = m_session.editorState.selection.hasSelection;
+    const bool restrictToSelection = hasSelection
+        && (activeTool == ToolKind::Brush
+            || activeTool == ToolKind::Eraser
+            || activeTool == ToolKind::Fill
+            || activeTool == ToolKind::ReplaceColor);
+    if (restrictToSelection && !selectionContains(point)) {
+        return;
+    }
 
-    switch (m_session.editorState.tool.activeTool) {
+    ProjectLayer *layer = activeProjectLayer();
+    if (layer == nullptr) {
+        return;
+    }
+    const QString layerId = layer->id;
+    const QImage before = layer->texture.toImage();
+
+    switch (activeTool) {
     case ToolKind::Brush:
-        BrushOp::apply(m_session.project.texture, point, m_session.editorState.tool.brushSize, m_activeColor);
+    {
+        PixelColor brushColor = m_activeColor;
+        brushColor.a = (brushColor.a * m_session.editorState.tool.brushOpacityPercent) / 100;
+        BrushOp::apply(layer->texture, point, m_session.editorState.tool.brushSize, brushColor);
         break;
+    }
     case ToolKind::Eraser:
-        EraseOp::apply(m_session.project.texture, point, m_session.editorState.tool.brushSize);
+        EraseOp::apply(layer->texture, point, m_session.editorState.tool.brushSize);
         break;
     case ToolKind::Fill:
         if (m_session.editorState.tool.fillContiguous) {
-            FillToolOp::applyContiguous(m_session.project.texture, point, m_activeColor);
+            FillToolOp::applyContiguous(layer->texture, point, m_activeColor);
         } else {
-            FillToolOp::applyReplaceAll(m_session.project.texture,
-                                        m_session.project.texture.pixel(point.x, point.y),
-                                        m_activeColor);
+            UvRegion targetRegion {};
+            if (findSurfaceRegionForPoint(m_session.project.format, point, targetRegion)) {
+                FillToolOp::applyFillRect(layer->texture,
+                                          m_activeColor,
+                                          targetRegion.x,
+                                          targetRegion.y,
+                                          targetRegion.w,
+                                          targetRegion.h);
+            }
         }
         break;
     case ToolKind::Eyedropper:
         pickColor(point.x, point.y);
         break;
     case ToolKind::ReplaceColor:
-        ReplaceColorOp::apply(m_session.project.texture,
-                              m_session.project.texture.pixel(point.x, point.y),
+        ReplaceColorOp::apply(layer->texture,
+                              layer->texture.pixel(point.x, point.y),
                               m_activeColor,
                               m_session.editorState.tool.tolerance);
         break;
@@ -806,29 +1301,61 @@ void EditorPresenter::applyAt(const PixelPoint &point)
         break;
     }
 
-    if (m_session.editorState.tool.mirrorEnabled
-        && m_session.editorState.tool.activeTool != ToolKind::Eyedropper) {
+    if (m_session.editorState.tool.mirrorEnabled && activeTool != ToolKind::Eyedropper) {
         const PixelPoint mirrored = m_session.editorState.tool.mirrorLimbPairs
             ? mapLimbMirrorPoint(point)
-            : MirrorMap::horizontal(m_session.project.texture.width(), point);
-        if (isPointEditable(mirrored)) {
-            if (m_session.editorState.tool.activeTool == ToolKind::Brush) {
-                BrushOp::apply(m_session.project.texture, mirrored, m_session.editorState.tool.brushSize, m_activeColor);
-            } else if (m_session.editorState.tool.activeTool == ToolKind::Eraser) {
-                EraseOp::apply(m_session.project.texture, mirrored, m_session.editorState.tool.brushSize);
+            : MirrorMap::horizontal(m_session.project.textureWidth(), point);
+        if (isPointEditable(mirrored) && (!restrictToSelection || selectionContains(mirrored))) {
+            if (activeTool == ToolKind::Brush) {
+                PixelColor brushColor = m_activeColor;
+                brushColor.a = (brushColor.a * m_session.editorState.tool.brushOpacityPercent) / 100;
+                BrushOp::apply(layer->texture, mirrored, m_session.editorState.tool.brushSize, brushColor);
+            } else if (activeTool == ToolKind::Eraser) {
+                EraseOp::apply(layer->texture, mirrored, m_session.editorState.tool.brushSize);
             }
         }
     }
 
-    const QImage after = m_session.project.texture.toImage();
+    QImage after = layer->texture.toImage();
+    if (restrictToSelection) {
+        const int left = m_session.editorState.selection.x;
+        const int top = m_session.editorState.selection.y;
+        const int right = left + m_session.editorState.selection.width;
+        const int bottom = top + m_session.editorState.selection.height;
+        for (int y = 0; y < after.height(); ++y) {
+            for (int x = 0; x < after.width(); ++x) {
+                if (x >= left && x < right && y >= top && y < bottom) {
+                    continue;
+                }
+                after.setPixel(x, y, before.pixel(x, y));
+            }
+        }
+        layer->texture = SkinTexture::fromImage(after);
+    }
+
     if (before != after) {
-        recordCommand(before, after);
+        recordCommand(layerId, before, after);
         updateTextureDataUrl();
     }
 }
 
-void EditorPresenter::recordCommand(const QImage &before, const QImage &after)
+void EditorPresenter::recordCommand(const QString &layerId, const QImage &before, const QImage &after)
 {
+    if (layerId.isEmpty()) {
+        return;
+    }
+    const QVector<PixelDelta> changes = computeDiff(before, after);
+    if (changes.isEmpty()) {
+        return;
+    }
+    m_session.history.push(EditCommand(layerId, changes));
+}
+
+void EditorPresenter::recordLayerStackCommand(const LayerStackState &before, const LayerStackState &after)
+{
+    if (areLayerStacksEqual(before, after)) {
+        return;
+    }
     m_session.history.push(EditCommand(before, after));
 }
 
@@ -839,8 +1366,8 @@ bool EditorPresenter::isInsideTexture(const PixelPoint &point) const
     }
     return point.x >= 0
         && point.y >= 0
-        && point.x < m_session.project.texture.width()
-        && point.y < m_session.project.texture.height();
+        && point.x < m_session.project.textureWidth()
+        && point.y < m_session.project.textureHeight();
 }
 
 void EditorPresenter::beginSelection(const PixelPoint &point)
@@ -866,6 +1393,13 @@ void EditorPresenter::finishSelection(const PixelPoint &point)
         return;
     }
     m_isSelecting = false;
+
+    if (point.x == m_selectionAnchor.x && point.y == m_selectionAnchor.y) {
+        m_session.editorState.selection = {};
+        emit selectionChanged();
+        return;
+    }
+
     normalizeSelectionRect(m_selectionAnchor.x, m_selectionAnchor.y, point.x, point.y);
     emit selectionChanged();
 }
@@ -879,7 +1413,14 @@ void EditorPresenter::beginMove(const PixelPoint &point)
     m_isMovingSelection = true;
     m_moveAnchor = point;
     m_moveBaseSelection = m_session.editorState.selection;
-    m_moveBeforeImage = m_session.project.texture.toImage();
+    ProjectLayer *layer = activeProjectLayer();
+    if (layer == nullptr) {
+        m_isMovingSelection = false;
+        return;
+    }
+    m_moveBeforeImage = layer->texture.toImage();
+    m_lastMoveTargetX = -1;
+    m_lastMoveTargetY = -1;
 }
 
 void EditorPresenter::updateMove(const PixelPoint &point)
@@ -899,9 +1440,11 @@ void EditorPresenter::finishMove(const PixelPoint &point)
     applyMovePreview(point);
     m_isMovingSelection = false;
 
-    const QImage after = m_session.project.texture.toImage();
+    ProjectLayer *layer = activeProjectLayer();
+    const QString layerId = layer != nullptr ? layer->id : QString();
+    const QImage after = layer != nullptr ? layer->texture.toImage() : QImage();
     if (!m_moveBeforeImage.isNull() && after != m_moveBeforeImage) {
-        recordCommand(m_moveBeforeImage, after);
+        recordCommand(layerId, m_moveBeforeImage, after);
     }
 }
 
@@ -928,22 +1471,27 @@ void EditorPresenter::applyMovePreview(const PixelPoint &point)
     const int targetX = qBound(0, m_moveBaseSelection.x + deltaX, maxX);
     const int targetY = qBound(0, m_moveBaseSelection.y + deltaY, maxY);
 
+    if (targetX == m_lastMoveTargetX && targetY == m_lastMoveTargetY) {
+        return;
+    }
+    m_lastMoveTargetX = targetX;
+    m_lastMoveTargetY = targetY;
+
     QImage nextImage = m_moveBeforeImage;
     const QImage selectedPixels = m_moveBeforeImage.copy(baseRect);
-
-    for (int y = baseRect.top(); y <= baseRect.bottom(); ++y) {
-        for (int x = baseRect.left(); x <= baseRect.right(); ++x) {
-            nextImage.setPixelColor(x, y, QColor(0, 0, 0, 0));
-        }
+    {
+        QPainter p(&nextImage);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(baseRect, Qt::transparent);
+        p.drawImage(QPoint(targetX, targetY), selectedPixels);
+        p.end();
     }
 
-    for (int y = 0; y < selectedPixels.height(); ++y) {
-        for (int x = 0; x < selectedPixels.width(); ++x) {
-            nextImage.setPixelColor(targetX + x, targetY + y, selectedPixels.pixelColor(x, y));
-        }
+    ProjectLayer *layer = activeProjectLayer();
+    if (layer == nullptr) {
+        return;
     }
-
-    m_session.project.texture = SkinTexture::fromImage(nextImage);
+    layer->texture = SkinTexture::fromImage(nextImage);
     m_session.editorState.selection.hasSelection = true;
     m_session.editorState.selection.x = targetX;
     m_session.editorState.selection.y = targetY;
@@ -980,36 +1528,53 @@ void EditorPresenter::normalizeSelectionRect(int x1, int y1, int x2, int y2)
 
 void EditorPresenter::updateTextureDataUrl()
 {
-    QImage preview = m_session.project.texture.toImage();
-    const int baseOpacity = qBound(0, m_session.editorState.layer.baseOpacityPercent, 100);
-    const int overlayOpacity = qBound(0, m_session.editorState.layer.overlayOpacityPercent, 100);
+    m_session.project.ensureLayerStack();
+
+    QImage preview(m_session.project.textureWidth(), m_session.project.textureHeight(), QImage::Format_RGBA8888);
+    preview.fill(Qt::transparent);
+    QPainter painter(&preview);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+    for (int i = m_session.project.layers.size() - 1; i >= 0; --i) {
+        const ProjectLayer &layer = m_session.project.layers.at(i);
+        if (!layer.visible || !layer.texture.isValid()) {
+            continue;
+        }
+
+        bool layerEnabled = true;
+        int layerOpacity = qBound(0, layer.opacityPercent, 100);
+        if (layer.kind == QStringLiteral("Base")) {
+            layerEnabled = m_session.editorState.layer.baseVisible;
+            layerOpacity = (layerOpacity * qBound(0, m_session.editorState.layer.baseOpacityPercent, 100)) / 100;
+        } else if (layer.kind == QStringLiteral("Overlay")) {
+            layerEnabled = m_session.editorState.layer.overlayVisible;
+            layerOpacity = (layerOpacity * qBound(0, m_session.editorState.layer.overlayOpacityPercent, 100)) / 100;
+        } else {
+            const int gateOpacity = qMin(qBound(0, m_session.editorState.layer.baseOpacityPercent, 100),
+                                         qBound(0, m_session.editorState.layer.overlayOpacityPercent, 100));
+            layerEnabled = m_session.editorState.layer.baseVisible || m_session.editorState.layer.overlayVisible;
+            layerOpacity = (layerOpacity * gateOpacity) / 100;
+        }
+
+        if (!layerEnabled || layerOpacity <= 0) {
+            continue;
+        }
+
+        painter.setOpacity(layerOpacity / 100.0);
+        painter.drawImage(0, 0, layer.texture.toImage());
+    }
+    painter.end();
 
     for (int y = 0; y < preview.height(); ++y) {
         for (int x = 0; x < preview.width(); ++x) {
             const PixelPoint point {x, y};
-            if (!isPointLayerVisible(point) || !isPointPartVisible(point)) {
+            if (!isPointPartVisible(point)) {
                 preview.setPixelColor(x, y, QColor(0, 0, 0, 0));
-                continue;
-            }
-
-            const bool inBase = isPointInLayer(point, LayerType::Base);
-            const bool inOverlay = isPointInLayer(point, LayerType::Overlay);
-            int opacityPercent = 100;
-            if (inOverlay && !inBase) {
-                opacityPercent = overlayOpacity;
-            } else if (inBase && !inOverlay) {
-                opacityPercent = baseOpacity;
-            } else if (inBase && inOverlay) {
-                opacityPercent = qMin(baseOpacity, overlayOpacity);
-            }
-
-            if (opacityPercent < 100) {
-                QColor c = preview.pixelColor(x, y);
-                c.setAlpha((c.alpha() * opacityPercent) / 100);
-                preview.setPixelColor(x, y, c);
             }
         }
     }
+
+    m_session.project.texture = SkinTexture::fromImage(preview);
 
     QByteArray rawBytes;
     QBuffer buffer(&rawBytes);
@@ -1071,16 +1636,37 @@ QString EditorPresenter::partToString(SkinPart part)
     return QStringLiteral("Head");
 }
 
+void EditorPresenter::syncLayerStateJsonFromLayers()
+{
+    for (ProjectLayer &layer : m_session.project.layers) {
+        if (layer.kind == QStringLiteral("Base") || layer.kind == QStringLiteral("Overlay")) {
+            layer.locked = false;
+        }
+    }
+    m_session.project.layerStateJson = layerStateJsonFromLayers(m_session.project.layers);
+}
+
 bool EditorPresenter::isPointEditable(const PixelPoint &point) const
 {
-    if (!isPointInLayer(point, m_session.editorState.layer.activeLayer)) {
+    const ProjectLayer *layer = activeProjectLayer();
+    if (layer == nullptr || !layer->visible) {
         return false;
     }
 
-    if (m_session.editorState.layer.activeLayer == LayerType::Base && !m_session.editorState.layer.baseVisible) {
-        return false;
-    }
-    if (m_session.editorState.layer.activeLayer == LayerType::Overlay && !m_session.editorState.layer.overlayVisible) {
+    if (layer->kind == QStringLiteral("Base")) {
+        if (!isPointInLayer(point, LayerType::Base) || !m_session.editorState.layer.baseVisible) {
+            return false;
+        }
+    } else if (layer->kind == QStringLiteral("Overlay")) {
+        if (!isPointInLayer(point, LayerType::Overlay) || !m_session.editorState.layer.overlayVisible) {
+            return false;
+        }
+    } else if (layer->kind == QStringLiteral("Both")) {
+        if ((!isPointInLayer(point, LayerType::Base) && !isPointInLayer(point, LayerType::Overlay))
+            || (!m_session.editorState.layer.baseVisible && !m_session.editorState.layer.overlayVisible)) {
+            return false;
+        }
+    } else {
         return false;
     }
 
@@ -1259,7 +1845,7 @@ PixelPoint EditorPresenter::mapLimbMirrorPoint(const PixelPoint &point) const
         return {mappedX, map.to.y() + localY};
     }
 
-    return MirrorMap::horizontal(m_session.project.texture.width(), point);
+    return MirrorMap::horizontal(m_session.project.textureWidth(), point);
 }
 
 }

@@ -7,21 +7,27 @@ Dialog {
     id: dialog
     title: "Save Project"
     modal: true
-    standardButtons: Dialog.Ok | Dialog.Cancel
+    standardButtons: Dialog.Ok | Dialog.Discard | Dialog.Cancel
 
     property string initialProjectName: ""
     property string selectedFolderPath: ""
     signal acceptedSave(string path, string projectName)
+    signal discardedSave()
 
     onOpened: {
         if (projectNameField.text.length === 0) {
             projectNameField.text = initialProjectName
+        }
+        var discardButton = standardButton(Dialog.Discard)
+        if (discardButton) {
+            discardButton.text = "Don't save"
         }
     }
 
     onAccepted: {
         acceptedSave(selectedFolderPath, projectNameField.text)
     }
+    onDiscarded: discardedSave()
 
     contentItem: ColumnLayout {
         spacing: 10

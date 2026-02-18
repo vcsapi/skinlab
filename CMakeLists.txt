@@ -5,7 +5,7 @@ project(SkinLab VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Quick3D Network)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -40,6 +40,7 @@ set(SKINLAB_SOURCES
     src/services/AutosaveService.cpp
     src/services/ExportService.cpp
     src/services/ImportService.cpp
+    src/services/NicknameImportService.cpp
     src/services/PreviewRenderService.cpp
     src/services/ProjectRepository.cpp
     src/services/ThumbnailService.cpp
@@ -95,6 +96,8 @@ qt_add_qml_module(appSkinLab
         assets/icons/tools/symmetry-vertical.svg
         assets/icons/tools/bounding-box.svg
         assets/icons/tools/arrows-move.svg
+        assets/icons/app/fi-rs-copy-alt.svg
+        assets/models/rig.glb
 )
 
 set_target_properties(appSkinLab PROPERTIES
@@ -105,7 +108,7 @@ set_target_properties(appSkinLab PROPERTIES
 )
 
 target_link_libraries(appSkinLab
-    PRIVATE Qt6::Quick Qt6::QuickControls2
+    PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::Network
 )
 
 include(GNUInstallDirs)

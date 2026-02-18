@@ -11,6 +11,9 @@ void HistoryStack::clear()
 void HistoryStack::push(const EditCommand &command)
 {
     m_done.push_back(command);
+    while (m_done.size() > MaxDoneCommands) {
+        m_done.removeFirst();
+    }
     m_undone.clear();
 }
 
@@ -42,6 +45,16 @@ EditCommand HistoryStack::redo()
     const EditCommand command = m_undone.takeLast();
     m_done.push_back(command);
     return command;
+}
+
+int HistoryStack::doneCount() const
+{
+    return m_done.size();
+}
+
+const EditCommand &HistoryStack::doneAt(int index) const
+{
+    return m_done.at(index);
 }
 
 }

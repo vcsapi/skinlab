@@ -13,6 +13,9 @@ public:
     ValidationResult load(const QString &path, SkinProject &projectOut) const;
     [[nodiscard]] QVector<QString> loadRecentProjectPaths() const;
     void registerRecentProject(const QString &path) const;
+    void removeRecentProject(const QString &path) const;
+    ValidationResult deleteProject(const QString &path) const;
+    ValidationResult duplicateProject(const QString &sourcePath, QString &duplicatedPathOut) const;
 };
 
 }

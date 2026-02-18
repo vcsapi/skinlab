@@ -22,4 +22,19 @@ void ProjectManagerPresenter::refresh()
     emit recentProjectsChanged();
 }
 
+bool ProjectManagerPresenter::deleteProject(const QString &path)
+{
+    const ValidationResult result = m_repository.deleteProject(path);
+    refresh();
+    return result.ok;
+}
+
+bool ProjectManagerPresenter::duplicateProject(const QString &path)
+{
+    QString duplicatedPath;
+    const ValidationResult result = m_repository.duplicateProject(path, duplicatedPath);
+    refresh();
+    return result.ok;
+}
+
 }

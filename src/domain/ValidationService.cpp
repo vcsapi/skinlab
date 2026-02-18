@@ -23,6 +23,17 @@ ValidationResult ValidationService::validateProject(const SkinProject &project)
     if (project.name.trimmed().isEmpty()) {
         return ValidationResult::failure(QStringLiteral("Project name cannot be empty."));
     }
+    if (project.hasLayerStack()) {
+        for (const ProjectLayer &layer : project.layers) {
+            if (!layer.texture.isValid()) {
+                return ValidationResult::failure(QStringLiteral("Layer texture is empty."));
+            }
+            if (layer.texture.width() != project.textureWidth() || layer.texture.height() != project.textureHeight()) {
+                return ValidationResult::failure(QStringLiteral("Layer texture dimensions do not match project."));
+            }
+        }
+        return validateFormatDimensions(project.textureWidth(), project.textureHeight());
+    }
     if (!project.texture.isValid()) {
         return ValidationResult::failure(QStringLiteral("Project texture is empty."));
     }

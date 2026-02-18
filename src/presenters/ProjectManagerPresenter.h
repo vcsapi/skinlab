@@ -16,6 +16,8 @@ public:
 
     [[nodiscard]] QStringList recentProjects() const;
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE bool deleteProject(const QString &path);
+    Q_INVOKABLE bool duplicateProject(const QString &path);
 
 signals:
     void recentProjectsChanged();

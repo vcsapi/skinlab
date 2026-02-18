@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtCore
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -12,12 +13,30 @@ ApplicationWindow {
     visible: true
     title: "SkinLab MVP"
     color: "#111827"
+    property bool pendingProjectManagerNavigation: false
+
+    function openProjectManagerWithSave() {
+        if (appController.router.currentView !== 2) {
+            appController.router.goToProjectManager()
+            return
+        }
+
+        if (appController.editorPresenter.projectPath.length > 0) {
+            if (appController.editorPresenter.saveProject("", appController.editorPresenter.projectName)) {
+                appController.router.goToProjectManager()
+            }
+            return
+        }
+
+        pendingProjectManagerNavigation = true
+        saveDialog.open()
+    }
 
     menuBar: MenuBar {
         Menu {
             title: "File"
             Action {
-                text: "Open/Import"
+                text: "Import project"
                 shortcut: "Ctrl+O"
                 onTriggered: openImportDialog.open()
             }
@@ -33,7 +52,7 @@ ApplicationWindow {
             }
             Action {
                 text: "Export"
-                shortcut: "Ctrl+Shift+S"
+                shortcut: "Ctrl+Shift+E"
                 onTriggered: exportDialog.open()
             }
         }
@@ -58,7 +77,7 @@ ApplicationWindow {
             Action {
                 text: "Open the Project manager"
                 shortcut: "Shift+0"
-                onTriggered: appController.router.goToProjectManager()
+                onTriggered: openProjectManagerWithSave()
             }
         }
         Menu {
@@ -78,15 +97,28 @@ ApplicationWindow {
         id: saveDialog
         initialProjectName: appController.editorPresenter.projectName
         selectedFolderPath: appController.editorPresenter.projectPath
-        onAcceptedSave: appController.editorPresenter.saveProject(path, projectName)
+        onAcceptedSave: function(path, projectName) {
+            if (appController.editorPresenter.saveProject(path, projectName)
+                    && pendingProjectManagerNavigation) {
+                appController.router.goToProjectManager()
+            }
+            pendingProjectManagerNavigation = false
+        }
+        onDiscardedSave: {
+            if (pendingProjectManagerNavigation) {
+                appController.router.goToProjectManager()
+            }
+            pendingProjectManagerNavigation = false
+        }
+        onRejected: pendingProjectManagerNavigation = false
     }
     ExportDialog {
         id: exportDialog
-        onAcceptedPath: appController.editorPresenter.exportPng(path)
+        onAcceptedPath: function(path) { appController.editorPresenter.exportPng(path) }
     }
     ImportDialog {
         id: importDialog
-        onAcceptedPath: {
+        onAcceptedPath: function(path) {
             if (appController.editorPresenter.importPng(path)) {
                 appController.router.goToEditor()
             }
@@ -121,12 +153,18 @@ ApplicationWindow {
         title: "Import by nickname"
         modal: true
         standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            if (appController.editorPresenter.importPngByNickname(nicknameField.text)) {
+                appController.router.goToEditor()
+                nicknameField.text = ""
+            }
+        }
 
         contentItem: ColumnLayout {
             spacing: 8
             Text {
                 color: "#111827"
-                text: "Nickname import is not connected yet. Enter a nickname to reserve this flow."
+                text: "Enter a Minecraft nickname to import its skin from Mojang services."
                 wrapMode: Text.WordWrap
             }
             TextField {
@@ -162,9 +200,40 @@ ApplicationWindow {
         }
     }
 
+    Window {
+        id: newProjectWindow
+        title: "New Project"
+        transientParent: root
+        modality: Qt.ApplicationModal
+        flags: Qt.Dialog
+        color: "#111827"
+        width: Math.min(root.width - 80, 760)
+        height: Math.min(root.height - 80, 700)
+        visible: false
+
+        onClosing: function(close) {
+            if (appController.router.currentView === 1) {
+                appController.router.goToProjectManager()
+            }
+            close.accepted = true
+        }
+
+        NewProjectView {
+            anchors.fill: parent
+            onBackRequested: {
+                appController.router.goToProjectManager()
+                newProjectWindow.hide()
+            }
+            onCreateRequested: {
+                appController.createProjectAndOpenEditor()
+                newProjectWindow.hide()
+            }
+        }
+    }
+
     StackLayout {
         anchors.fill: parent
-        currentIndex: appController.router.currentView
+        currentIndex: appController.router.currentView === 2 ? 1 : 0
 
         ProjectManagerView {
             onCreateRequested: appController.startNewProject()
@@ -172,13 +241,8 @@ ApplicationWindow {
             onOpenRequested: function(path) { appController.openRecentProject(path) }
         }
 
-        NewProjectView {
-            onBackRequested: appController.router.goToProjectManager()
-            onCreateRequested: appController.createProjectAndOpenEditor()
-        }
-
         EditorView {
-            onBackRequested: appController.router.goToProjectManager()
+            onBackRequested: openProjectManagerWithSave()
             onSaveRequested: {
                 if (appController.editorPresenter.projectPath.length > 0) {
                     appController.editorPresenter.saveProject("", appController.editorPresenter.projectName)
@@ -188,6 +252,20 @@ ApplicationWindow {
             }
             onExportRequested: exportDialog.open()
             onImportRequested: importDialog.open()
+        }
+    }
+
+    Connections {
+        target: appController.router
+        function onCurrentViewChanged() {
+            if (appController.router.currentView === 1) {
+                if (!newProjectWindow.visible) {
+                    newProjectWindow.show()
+                }
+                newProjectWindow.requestActivate()
+            } else if (newProjectWindow.visible) {
+                newProjectWindow.hide()
+            }
         }
     }
 
@@ -233,6 +311,7 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: exportDialog.open() }
     Shortcut { sequence: "Ctrl+Z"; onActivated: appController.editorPresenter.undo() }
     Shortcut { sequence: "Ctrl+Y"; onActivated: appController.editorPresenter.redo() }
     Shortcut { sequence: "B"; onActivated: appController.editorPresenter.setTool("Brush") }

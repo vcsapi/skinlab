@@ -54,4 +54,26 @@ void FillToolOp::applyReplaceAll(SkinTexture &texture, const PixelColor &target,
     }
 }
 
+void FillToolOp::applyFillRect(SkinTexture &texture,
+                               const PixelColor &replacement,
+                               int x,
+                               int y,
+                               int w,
+                               int h)
+{
+    const int minX = qMax(0, x);
+    const int minY = qMax(0, y);
+    const int maxX = qMin(texture.width(), x + w);
+    const int maxY = qMin(texture.height(), y + h);
+    if (minX >= maxX || minY >= maxY) {
+        return;
+    }
+
+    for (int py = minY; py < maxY; ++py) {
+        for (int px = minX; px < maxX; ++px) {
+            texture.setPixel(px, py, replacement);
+        }
+    }
+}
+
 }

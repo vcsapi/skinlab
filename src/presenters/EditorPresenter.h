@@ -3,6 +3,7 @@
 #include "../app/ProjectSession.h"
 #include "../domain/LayerType.h"
 #include "../domain/PixelPoint.h"
+#include "../domain/SkinProject.h"
 #include "../domain/SkinPart.h"
 #include "../services/ProjectRepository.h"
 
@@ -22,6 +23,7 @@ class EditorPresenter : public QObject {
     Q_PROPERTY(QString textureDataUrl READ textureDataUrl NOTIFY textureChanged)
     Q_PROPERTY(QString activeTool READ activeTool NOTIFY toolChanged)
     Q_PROPERTY(int brushSize READ brushSize NOTIFY toolChanged)
+    Q_PROPERTY(int brushOpacity READ brushOpacity NOTIFY toolChanged)
     Q_PROPERTY(bool mirrorEnabled READ mirrorEnabled NOTIFY toolChanged)
     Q_PROPERTY(QString mirrorMode READ mirrorMode NOTIFY toolChanged)
     Q_PROPERTY(bool fillContiguous READ fillContiguous NOTIFY toolChanged)
@@ -59,6 +61,7 @@ public:
     [[nodiscard]] QString textureDataUrl() const;
     [[nodiscard]] QString activeTool() const;
     [[nodiscard]] int brushSize() const;
+    [[nodiscard]] int brushOpacity() const;
     [[nodiscard]] bool mirrorEnabled() const;
     [[nodiscard]] QString mirrorMode() const;
     [[nodiscard]] bool fillContiguous() const;
@@ -88,17 +91,20 @@ public:
     Q_INVOKABLE void createBlankProject(const QString &name, int format, int model);
     Q_INVOKABLE bool openProject(const QString &directoryPath);
     Q_INVOKABLE bool importPng(const QString &path);
+    Q_INVOKABLE bool importPngByNickname(const QString &nickname);
     Q_INVOKABLE bool saveProject(const QString &directoryPath = QString(),
                                  const QString &projectName = QString());
     Q_INVOKABLE bool exportPng(const QString &path);
 
     Q_INVOKABLE void setTool(const QString &tool);
     Q_INVOKABLE void setBrushSize(int size);
+    Q_INVOKABLE void setBrushOpacity(int percent);
     Q_INVOKABLE void setTolerance(int tolerance);
     Q_INVOKABLE void setMirrorEnabled(bool enabled);
     Q_INVOKABLE void setMirrorMode(const QString &mode);
     Q_INVOKABLE void setFillContiguous(bool enabled);
     Q_INVOKABLE void setActiveLayer(const QString &layer);
+    Q_INVOKABLE void setActiveLayerId(const QString &layerId);
     Q_INVOKABLE void setBaseLayerVisible(bool visible);
     Q_INVOKABLE void setOverlayLayerVisible(bool visible);
     Q_INVOKABLE void setBaseLayerOpacity(int opacityPercent);
@@ -125,7 +131,9 @@ public:
     Q_INVOKABLE bool hasAutosaveSnapshot() const;
     Q_INVOKABLE bool tryRecoverAutosave();
     Q_INVOKABLE void clearAutosaveSnapshot();
+    Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void setLayerStateJson(const QString &layerStateJson);
+    void setProjectSetupMetadata(const QString &templateId, const QString &templateUsername);
 
 signals:
     void projectChanged();
@@ -140,8 +148,14 @@ signals:
     void layerStateJsonChanged();
 
 private:
+    [[nodiscard]] ProjectLayer *activeProjectLayer();
+    [[nodiscard]] const ProjectLayer *activeProjectLayer() const;
+    [[nodiscard]] QImage compositedImageWithVisibility() const;
+    [[nodiscard]] QVector<PixelDelta> computeDiff(const QImage &before, const QImage &after) const;
+    void applyCommand(const EditCommand &command, bool useAfter);
     void applyAt(const PixelPoint &point);
-    void recordCommand(const QImage &before, const QImage &after);
+    void recordCommand(const QString &layerId, const QImage &before, const QImage &after);
+    void recordLayerStackCommand(const LayerStackState &before, const LayerStackState &after);
     void updateTextureDataUrl();
     bool isInsideTexture(const PixelPoint &point) const;
     void beginSelection(const PixelPoint &point);
@@ -153,6 +167,7 @@ private:
     void applyMovePreview(const PixelPoint &point);
     bool selectionContains(const PixelPoint &point) const;
     void normalizeSelectionRect(int x1, int y1, int x2, int y2);
+    bool applyImportedProject(const SkinProject &importedProject);
     void setError(const QString &message);
     void setInfo(const QString &message);
     [[nodiscard]] static SkinPart partFromString(const QString &part);
@@ -163,6 +178,7 @@ private:
     [[nodiscard]] bool isPointInLayer(const PixelPoint &point, LayerType layer) const;
     [[nodiscard]] bool isPointInPart(const PixelPoint &point, SkinPart part) const;
     [[nodiscard]] PixelPoint mapLimbMirrorPoint(const PixelPoint &point) const;
+    void syncLayerStateJsonFromLayers();
 
     ProjectSession m_session;
     ProjectRepository m_repository;
@@ -177,6 +193,8 @@ private:
     PixelPoint m_moveAnchor {0, 0};
     SelectionState m_moveBaseSelection;
     QImage m_moveBeforeImage;
+    int m_lastMoveTargetX {-1};
+    int m_lastMoveTargetY {-1};
     bool m_hasProject {false};
 };
 

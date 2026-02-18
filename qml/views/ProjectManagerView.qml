@@ -127,32 +127,6 @@ Item {
                 anchors.topMargin: 8
                 onClicked: importRequested()
             }
-
-            Column {
-                anchors.left: newProjectButton.right
-                anchors.leftMargin: 32
-                anchors.top: parent.top
-                anchors.topMargin: 16
-                spacing: 14
-
-                Text {
-                    text: "Let's begin!"
-                    color: "#EDEDED"
-                    font.pixelSize: 18
-                    font.bold: true
-                }
-
-                Text {
-                    text: "Go through our tutorial to find out\nhow everything works."
-                    color: "#CCCCCC"
-                    font.pixelSize: 14
-                }
-
-                SolidBannerButton {
-                    text: "Tutorial"
-                    onClicked: tutorialRequested()
-                }
-            }
         }
     }
 
@@ -173,6 +147,7 @@ Item {
                 Layout.fillHeight: true
                 model: appController.projectManagerPresenter.recentProjects
                 onOpenRequested: function(path) { viewRoot.openRequested(path) }
+                onTutorialRequested: viewRoot.tutorialRequested()
             }
         }
     }

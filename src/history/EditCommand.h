@@ -1,20 +1,53 @@
 #pragma once
 
-#include <QImage>
+#include "../domain/SkinProject.h"
+#include "../domain/PixelColor.h"
+
+#include <QString>
+#include <QVector>
 
 namespace skinlab {
 
+struct PixelDelta {
+    int x {0};
+    int y {0};
+    PixelColor before;
+    PixelColor after;
+};
+
+struct LayerStackState {
+    QVector<ProjectLayer> layers;
+    QString selectedLayerId;
+    QString layerStateJson;
+};
+
 class EditCommand {
 public:
-    EditCommand() = default;
-    EditCommand(const QImage &before, const QImage &after);
+    enum class Kind {
+        Invalid,
+        Pixels,
+        LayerStack,
+    };
 
-    [[nodiscard]] const QImage &before() const;
-    [[nodiscard]] const QImage &after() const;
+    EditCommand() = default;
+    EditCommand(const QString &layerId, const QVector<PixelDelta> &changes);
+    EditCommand(const LayerStackState &before, const LayerStackState &after);
+
+    [[nodiscard]] Kind kind() const;
+    [[nodiscard]] bool isPixelCommand() const;
+    [[nodiscard]] bool isLayerStackCommand() const;
+    [[nodiscard]] const QString &layerId() const;
+    [[nodiscard]] const QVector<PixelDelta> &changes() const;
+    [[nodiscard]] const LayerStackState &beforeLayerStack() const;
+    [[nodiscard]] const LayerStackState &afterLayerStack() const;
+    [[nodiscard]] bool isValid() const;
 
 private:
-    QImage m_before;
-    QImage m_after;
+    Kind m_kind {Kind::Invalid};
+    QString m_layerId;
+    QVector<PixelDelta> m_changes;
+    LayerStackState m_beforeLayerStack;
+    LayerStackState m_afterLayerStack;
 };
 
 }

@@ -11,7 +11,8 @@ ValidationResult ExportService::exportPng(const SkinProject &project, const QStr
         return validation;
     }
 
-    if (!project.texture.toImage().save(path, "PNG")) {
+    const QImage output = project.hasLayerStack() ? project.compositedImage() : project.texture.toImage();
+    if (!output.save(path, "PNG")) {
         return ValidationResult::failure(QStringLiteral("Failed to write PNG file."));
     }
 

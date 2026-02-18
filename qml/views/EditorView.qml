@@ -2,9 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick3D
+import QtQuick3D.AssetUtils
 import SkinLab
 
 Item {
+    id: editorRoot
+    focus: true
     signal backRequested()
     signal saveRequested()
     signal exportRequested()
@@ -26,6 +30,48 @@ Item {
     property bool applyingLayerStateModel: false
     property bool skipNextLayerStateJsonRefresh: false
     property bool pendingLayerPresentationUpdate: false
+    property bool layerOpacitySliderActive: false
+    property bool hoverPixelHighlightEnabled: true
+    property bool hoverPixelValid: false
+    property int hoverPixelX: -1
+    property int hoverPixelY: -1
+    property bool showSelectionOverlay: true
+    property bool keepSelectionAfterMove: true
+    property string eyedropperTarget: "Active"
+    property bool editingBrushTransparencyValue: false
+    property string brushTransparencyInputText: "0"
+    property bool editingToolSizeValue: false
+    property string toolSizeInputText: "1"
+    property bool editingToleranceValue: false
+    property string toleranceInputText: "0"
+    property bool skipLayerDeleteConfirmation: false
+    property string pendingDeleteLayerLabel: ""
+    readonly property var shortcutsHelpEntries: [
+        { key: "Ctrl+?", action: "Show shortcuts panel" },
+        { key: "Ctrl+Z", action: "Undo" },
+        { key: "Ctrl+Y", action: "Redo" },
+        { key: "Ctrl+D", action: "Duplicate selected layer" },
+        { key: "Ctrl+T", action: "Create new layer" },
+        { key: "Delete", action: "Delete selected layer" },
+        { key: "Up / Down", action: "Select previous/next layer" },
+        { key: "Ctrl+Up / Ctrl+Down", action: "Move selected layer up/down" },
+        { key: "[ / ]", action: "Move selected layer to top/bottom" },
+        { key: "Left / Right", action: "Switch Layers/Settings/History tabs" },
+        { key: "Ctrl+F", action: "Switch to Fill tool" },
+        { key: "Ctrl++ / Ctrl+-", action: "Zoom in/out" },
+        { key: "X", action: "Swap primary/secondary colors" }
+    ]
+    property int selectedCanvasScaleIndex: 4
+    readonly property var canvasScaleOptions: [
+        { label: "1024x1224", width: 1024, height: 1224 },
+        { label: "512x512", width: 512, height: 512 },
+        { label: "256x256", width: 256, height: 256 },
+        { label: "128x128", width: 128, height: 128 },
+        { label: "64x64", width: 64, height: 64 },
+        { label: "32x32", width: 32, height: 32 },
+        { label: "16x16", width: 16, height: 16 },
+        { label: "8x8", width: 8, height: 8 }
+    ]
     property var recentColors: [
         "#0F0F0F", "#F6F6F6",
         "#7A4A2C", "#B77B4B",
@@ -90,6 +136,83 @@ Item {
                     Math.round(colorValue.a * 255))
     }
 
+    function activeColorAlphaPercent() {
+        var colorValue = primaryIsActive ? primaryColor : secondaryColor
+        return Math.round(colorValue.a * 100)
+    }
+
+    function setActiveColorAlphaPercent(percent) {
+        var clamped = Math.max(0, Math.min(100, percent))
+        var colorValue = primaryIsActive ? primaryColor : secondaryColor
+        var updated = Qt.rgba(colorValue.r, colorValue.g, colorValue.b, clamped / 100.0)
+        if (primaryIsActive) {
+            primaryColor = updated
+        } else {
+            secondaryColor = updated
+        }
+        applyActiveColorToPresenter()
+    }
+
+    function clampInt(inputValue, minimum, maximum, fallback) {
+        var parsed = parseInt(String(inputValue).trim())
+        if (isNaN(parsed)) {
+            parsed = fallback
+        }
+        return Math.max(minimum, Math.min(maximum, parsed))
+    }
+
+    function returnKeyboardFocusToEditor() {
+        editorRoot.focus = true
+        editorRoot.forceActiveFocus()
+    }
+
+    function toggleShortcutsDialog() {
+        if (shortcutsDialog.visible) {
+            shortcutsDialog.close()
+        } else {
+            shortcutsDialog.open()
+        }
+    }
+
+    function commitBrushTransparency(inputText) {
+        var transparency = clampInt(inputText, 0, 100, 100 - appController.editorPresenter.brushOpacity)
+        appController.editorPresenter.setBrushOpacity(100 - transparency)
+        brushTransparencyInputText = String(transparency)
+        editingBrushTransparencyValue = false
+        returnKeyboardFocusToEditor()
+    }
+
+    function beginBrushTransparencyEdit() {
+        brushTransparencyInputText = String(Math.round(100 - appController.editorPresenter.brushOpacity))
+        editingBrushTransparencyValue = true
+    }
+
+    function commitBrushSize(inputText) {
+        var size = clampInt(inputText, 1, 256, appController.editorPresenter.brushSize)
+        appController.editorPresenter.setBrushSize(size)
+        toolSizeInputText = String(size)
+        editingToolSizeValue = false
+        returnKeyboardFocusToEditor()
+    }
+
+    function beginToolSizeEdit() {
+        toolSizeInputText = String(appController.editorPresenter.brushSize)
+        editingToolSizeValue = true
+    }
+
+    function commitTolerance(inputText) {
+        var tolerance = clampInt(inputText, 0, 255, appController.editorPresenter.tolerance)
+        appController.editorPresenter.setTolerance(tolerance)
+        toleranceInputText = String(tolerance)
+        editingToleranceValue = false
+        returnKeyboardFocusToEditor()
+    }
+
+    function beginToleranceEdit() {
+        toleranceInputText = String(appController.editorPresenter.tolerance)
+        editingToleranceValue = true
+    }
+
     function swapPaletteColors() {
         var tmp = primaryColor
         primaryColor = secondaryColor
@@ -103,6 +226,9 @@ Item {
         }
         selectedLayerIndex = index
         var selected = layersModel.get(index)
+        if (String(selected.layerId || "").length > 0) {
+            appController.editorPresenter.setActiveLayerId(selected.layerId)
+        }
         var layerKind = selected.layerKind
         if (layerKind === "Base" || layerKind === "Overlay") {
             appController.editorPresenter.setActiveLayer(layerKind)
@@ -132,11 +258,13 @@ Item {
             duplicatedKind = "Both"
         }
         layersModel.insert(index + 1, {
+            layerId: "layer-" + Date.now().toString() + "-" + Math.floor(Math.random() * 1000000).toString(),
             label: source.label + " Copy",
             isVisible: source.isVisible,
             opacityPercent: source.opacityPercent,
             layerKind: duplicatedKind,
-            locked: false
+            locked: false,
+            duplicateOfLayerId: source.layerId
         })
         updatePresenterLayerParamsFromModel()
         persistLayerModel()
@@ -145,6 +273,31 @@ Item {
 
     function duplicateSelectedLayer() {
         duplicateLayer(selectedLayerIndex)
+    }
+
+    function isAnyInlineEditorActive() {
+        return editingLayerIndex >= 0
+                || editingOpacityValue
+                || editingBrushTransparencyValue
+                || editingToolSizeValue
+                || editingToleranceValue
+    }
+
+    function requestDeleteSelectedLayer() {
+        if (selectedLayerIndex < 0 || selectedLayerIndex >= layersModel.count) {
+            return
+        }
+        var selected = layersModel.get(selectedLayerIndex)
+        if (selected.locked) {
+            return
+        }
+        pendingDeleteLayerLabel = String(selected.label || "layer")
+        if (skipLayerDeleteConfirmation) {
+            deleteSelectedLayer()
+            return
+        }
+        doNotShowDeleteLayerConfirm.checked = false
+        deleteLayerConfirmDialog.open()
     }
 
     function deleteSelectedLayer() {
@@ -169,15 +322,56 @@ Item {
         var label = "Layer " + customLayerCounter
         customLayerCounter += 1
         layersModel.append({
+            layerId: "layer-" + Date.now().toString() + "-" + Math.floor(Math.random() * 1000000).toString(),
             label: label,
             isVisible: true,
             opacityPercent: 100,
             layerKind: "Both",
-            locked: false
+            locked: false,
+            duplicateOfLayerId: ""
         })
         updatePresenterLayerParamsFromModel()
         persistLayerModel()
         selectLayer(layersModel.count - 1)
+    }
+
+    function selectLayerByOffset(offset) {
+        if (layersModel.count <= 0) {
+            return
+        }
+        var baseIndex = selectedLayerIndex
+        if (baseIndex < 0 || baseIndex >= layersModel.count) {
+            baseIndex = 0
+        }
+        var nextIndex = Math.max(0, Math.min(layersModel.count - 1, baseIndex + offset))
+        selectLayer(nextIndex)
+    }
+
+    function moveSelectedLayerByOffset(offset) {
+        if (layersModel.count <= 1 || selectedLayerIndex < 0 || selectedLayerIndex >= layersModel.count) {
+            return
+        }
+        var target = Math.max(0, Math.min(layersModel.count - 1, selectedLayerIndex + offset))
+        moveLayer(selectedLayerIndex, target)
+        selectLayer(target)
+    }
+
+    function moveSelectedLayerToExtreme(toTop) {
+        if (layersModel.count <= 1 || selectedLayerIndex < 0 || selectedLayerIndex >= layersModel.count) {
+            return
+        }
+        var target = toTop ? 0 : (layersModel.count - 1)
+        moveLayer(selectedLayerIndex, target)
+        selectLayer(target)
+    }
+
+    function switchStatusTabByOffset(offset) {
+        var count = 3
+        var next = (statusTabIndex + offset) % count
+        if (next < 0) {
+            next += count
+        }
+        statusTabIndex = next
     }
 
     function moveLayer(fromIndex, toIndex) {
@@ -189,11 +383,13 @@ Item {
         }
         var moved = layersModel.get(fromIndex)
         var movedLayer = {
+            layerId: moved.layerId,
             label: moved.label,
             isVisible: moved.isVisible,
             opacityPercent: moved.opacityPercent,
             layerKind: moved.layerKind,
-            locked: moved.locked
+            locked: moved.locked,
+            duplicateOfLayerId: moved.duplicateOfLayerId
         }
 
         var targetIndex = toIndex
@@ -231,6 +427,7 @@ Item {
     function commitLayerRename(index, newName) {
         if (index < 0 || index >= layersModel.count) {
             editingLayerIndex = -1
+            returnKeyboardFocusToEditor()
             return
         }
         var trimmed = String(newName).trim()
@@ -239,6 +436,7 @@ Item {
             persistLayerModel()
         }
         editingLayerIndex = -1
+        returnKeyboardFocusToEditor()
     }
 
     function beginOpacityEdit() {
@@ -260,6 +458,7 @@ Item {
             updatePresenterLayerParamsFromModel()
             persistLayerModel()
         }
+        returnKeyboardFocusToEditor()
     }
 
     function syncLayerModel() {
@@ -343,11 +542,13 @@ Item {
         for (var i = 0; i < layersModel.count; ++i) {
             var layer = layersModel.get(i)
             items.push({
+                           layerId: layer.layerId,
                            label: layer.label,
                            isVisible: layer.isVisible,
                            opacityPercent: layer.opacityPercent,
                            layerKind: layer.layerKind,
-                           locked: layer.locked
+                           locked: layer.locked,
+                           duplicateOfLayerId: layer.duplicateOfLayerId
                        })
             var match = /^Layer\s+(\d+)$/.exec(String(layer.label))
             if (match) {
@@ -386,6 +587,7 @@ Item {
             var kind = (layer.layerKind === "Base" || layer.layerKind === "Overlay" || layer.layerKind === "Both")
                     ? layer.layerKind : "Both"
             var locked = Boolean(layer.locked)
+            var layerId = String(layer.layerId || ("layer-" + Date.now().toString() + "-" + i.toString()))
             var label = String(layer.label || (kind === "Base" ? "Base" : (kind === "Overlay" ? "Overlay" : "Layer")))
             var opacity = parseInt(layer.opacityPercent)
             if (isNaN(opacity)) {
@@ -393,11 +595,13 @@ Item {
             }
             opacity = Math.max(0, Math.min(100, opacity))
             layersModel.append({
+                                 layerId: layerId,
                                  label: label,
                                  isVisible: layer.isVisible !== false,
                                  opacityPercent: opacity,
                                  layerKind: kind,
-                                 locked: locked
+                                 locked: locked,
+                                 duplicateOfLayerId: ""
                              })
             var match = /^Layer\s+(\d+)$/.exec(label)
             if (match) {
@@ -427,8 +631,7 @@ Item {
     }
 
     function dualLayerToolActive() {
-        var tool = appController.editorPresenter.activeTool
-        return tool === "Brush" || tool === "Eraser" || tool === "Fill" || tool === "Replace Color"
+        return false
     }
 
     function applyStrokeAt(kind, phase, x, y) {
@@ -446,15 +649,14 @@ Item {
         if (!selectedLayerIsVisible()) {
             return
         }
-        var kind = selectedLayerKind()
-        if (kind === "Both" && dualLayerToolActive()) {
-            applyStrokeAt("Base", phase, x, y)
-            applyStrokeAt("Overlay", phase, x, y)
-            return
-        }
-
-        if (kind === "Base" || kind === "Overlay") {
-            appController.editorPresenter.setActiveLayer(kind)
+        var selected = layersModel.get(selectedLayerIndex)
+        if (selected && String(selected.layerId || "").length > 0) {
+            appController.editorPresenter.setActiveLayerId(selected.layerId)
+        } else {
+            var kind = selectedLayerKind()
+            if (kind === "Base" || kind === "Overlay") {
+                appController.editorPresenter.setActiveLayer(kind)
+            }
         }
         if (phase === "begin") {
             appController.editorPresenter.beginStroke(x, y)
@@ -482,7 +684,16 @@ Item {
             } else {
                 pushRecentColor(picked)
             }
-            if (primaryIsActive) {
+            var isEyedropper = appController.editorPresenter.activeTool === "Eyedropper"
+            if (isEyedropper && eyedropperTarget === "Primary") {
+                primaryIsActive = true
+                primaryColor = picked
+                applyActiveColorToPresenter()
+            } else if (isEyedropper && eyedropperTarget === "Secondary") {
+                primaryIsActive = false
+                secondaryColor = picked
+                applyActiveColorToPresenter()
+            } else if (primaryIsActive) {
                 primaryColor = picked
             } else {
                 secondaryColor = picked
@@ -503,7 +714,7 @@ Item {
 
     Timer {
         id: layerPresentationUpdateTimer
-        interval: 16
+        interval: 40
         repeat: false
         onTriggered: {
             if (!pendingLayerPresentationUpdate) {
@@ -511,6 +722,9 @@ Item {
             }
             pendingLayerPresentationUpdate = false
             updatePresenterLayerParamsFromModel()
+            if (layerOpacitySliderActive && pendingLayerPresentationUpdate) {
+                layerPresentationUpdateTimer.start()
+            }
         }
     }
 
@@ -560,6 +774,130 @@ Item {
                         Math.round(secondaryColor.g * 255),
                         Math.round(secondaryColor.b * 255),
                         Math.round(secondaryColor.a * 255))
+        }
+    }
+
+    Dialog {
+        id: deleteLayerConfirmDialog
+        title: "Delete Layer"
+        modal: true
+        standardButtons: Dialog.Yes | Dialog.No
+        anchors.centerIn: Overlay.overlay
+
+        onAccepted: {
+            if (doNotShowDeleteLayerConfirm.checked) {
+                skipLayerDeleteConfirmation = true
+            }
+            deleteSelectedLayer()
+            returnKeyboardFocusToEditor()
+        }
+        onRejected: returnKeyboardFocusToEditor()
+
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                text: "Delete \"" + pendingDeleteLayerLabel + "\"?"
+                color: "#EDEDED"
+                wrapMode: Text.WordWrap
+            }
+            CheckBox {
+                id: doNotShowDeleteLayerConfirm
+                text: "Do not show anymore"
+            }
+        }
+    }
+
+    Dialog {
+        id: shortcutsDialog
+        title: "Keyboard Shortcuts"
+        modal: true
+        standardButtons: Dialog.Close
+        anchors.centerIn: Overlay.overlay
+        width: 560
+        height: 440
+
+        onAccepted: returnKeyboardFocusToEditor()
+        onRejected: returnKeyboardFocusToEditor()
+
+        background: Rectangle {
+            color: "#2A2A2A"
+            border.color: "#000000"
+            border.width: 2
+            antialiasing: false
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 8
+
+            Text {
+                text: "Available shortcuts"
+                color: "#EDEDED"
+                font.pixelSize: 12
+                font.bold: true
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: "#3B3B3B"
+                antialiasing: false
+            }
+
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 4
+
+                    Repeater {
+                        model: shortcutsHelpEntries
+                        delegate: Rectangle {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            color: "#303030"
+                            border.color: "#000000"
+                            border.width: 1
+                            antialiasing: false
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                spacing: 10
+
+                                Rectangle {
+                                    Layout.preferredWidth: 170
+                                    Layout.fillHeight: true
+                                    color: "#1F1F1F"
+                                    border.color: "#000000"
+                                    border.width: 1
+                                    antialiasing: false
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.key
+                                        color: "#EDEDED"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.action
+                                    color: "#D0D0D0"
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -639,6 +977,8 @@ Item {
     component SolidActionButton: Item {
         id: actionButtonRoot
         property string text: ""
+        property string iconSource: ""
+        property int iconSize: 16
         property color fillColor: "#128947"
         signal clicked()
         implicitHeight: 40
@@ -684,6 +1024,16 @@ Item {
             color: "#E8F5EC"
             font.pixelSize: 14
             font.bold: true
+            visible: actionButtonRoot.iconSource.length === 0
+        }
+
+        Image {
+            anchors.centerIn: parent
+            width: actionButtonRoot.iconSize
+            height: actionButtonRoot.iconSize
+            source: actionButtonRoot.iconSource
+            fillMode: Image.PreserveAspectFit
+            visible: actionButtonRoot.iconSource.length > 0
         }
 
         MouseArea {
@@ -694,8 +1044,8 @@ Item {
 
     ListModel {
         id: layersModel
-        ListElement { label: "Base"; isVisible: true; opacityPercent: 100; layerKind: "Base"; locked: true }
-        ListElement { label: "Overlay"; isVisible: true; opacityPercent: 100; layerKind: "Overlay"; locked: true }
+        ListElement { layerId: "base"; label: "Base"; isVisible: true; opacityPercent: 100; layerKind: "Base"; locked: false; duplicateOfLayerId: "" }
+        ListElement { layerId: "overlay"; label: "Overlay"; isVisible: true; opacityPercent: 100; layerKind: "Overlay"; locked: false; duplicateOfLayerId: "" }
     }
 
     ColumnLayout {
@@ -765,7 +1115,6 @@ Item {
                         ToolButton {
                             iconSource: "qrc:/qt/qml/SkinLab/assets/icons/tools/symmetry-vertical.svg"
                             selected: appController.editorPresenter.mirrorEnabled
-                                      && appController.editorPresenter.mirrorMode === "LimbPairs"
                             onClicked: {
                                 if (appController.editorPresenter.mirrorEnabled
                                         && appController.editorPresenter.mirrorMode === "LimbPairs") {
@@ -858,83 +1207,368 @@ Item {
 
                 Item {
                     id: canvasFrame
-                    anchors.centerIn: parent
+                    anchors.fill: parent
+                    anchors.margins: 0
                     readonly property int textureWidth: 64
                     readonly property int textureHeight: appController.editorPresenter.projectFormat === "64x32" ? 32 : 64
-                    readonly property real zoom: Math.max(1,
-                                                          Math.floor(Math.min((parent.width - 56) / textureWidth,
-                                                                              (parent.height - 56) / textureHeight)))
-                    width: textureWidth * zoom
-                    height: textureHeight * zoom
+                    readonly property int workspaceWidth: editorRoot.canvasScaleOptions[editorRoot.selectedCanvasScaleIndex].width
+                    readonly property int workspaceHeight: editorRoot.canvasScaleOptions[editorRoot.selectedCanvasScaleIndex].height
+                    readonly property real pixelScale: Math.max(0.0001, Math.min(width / workspaceWidth,
+                                                                                  height / workspaceHeight))
+                    property real viewCenterX: textureWidth * 0.5
+                    property real viewCenterY: textureHeight * 0.5
+
+                    function clampCenter(value, textureSize, visibleSize) {
+                        if (visibleSize >= textureSize) {
+                            return textureSize * 0.5
+                        }
+                        var minCenter = visibleSize * 0.5
+                        var maxCenter = textureSize - visibleSize * 0.5
+                        return Math.max(minCenter, Math.min(maxCenter, value))
+                    }
+
+                    function ensureViewCenterBounds() {
+                        var visibleWidth = width / pixelScale
+                        var visibleHeight = height / pixelScale
+                        viewCenterX = clampCenter(viewCenterX, textureWidth, visibleWidth)
+                        viewCenterY = clampCenter(viewCenterY, textureHeight, visibleHeight)
+                    }
+
+                    function panByTextureDelta(dx, dy) {
+                        viewCenterX = viewCenterX + dx
+                        viewCenterY = viewCenterY + dy
+                        ensureViewCenterBounds()
+                    }
+
+                    function setScaleIndex(nextIndex, anchorX, anchorY) {
+                        var bounded = Math.max(0, Math.min(editorRoot.canvasScaleOptions.length - 1, nextIndex))
+                        if (bounded === editorRoot.selectedCanvasScaleIndex) {
+                            return
+                        }
+
+                        var oldPixelScale = pixelScale
+                        var oldTextureX = (anchorX - textureLayer.x) / oldPixelScale
+                        var oldTextureY = (anchorY - textureLayer.y) / oldPixelScale
+
+                        editorRoot.selectedCanvasScaleIndex = bounded
+                        Qt.callLater(function() {
+                            var nextPixelScale = pixelScale
+                            viewCenterX = oldTextureX + (width * 0.5 - anchorX) / nextPixelScale
+                            viewCenterY = oldTextureY + (height * 0.5 - anchorY) / nextPixelScale
+                            ensureViewCenterBounds()
+                        })
+                    }
+
+                    function zoomInAt(anchorX, anchorY) {
+                        setScaleIndex(editorRoot.selectedCanvasScaleIndex + 1, anchorX, anchorY)
+                    }
+
+                    function zoomOutAt(anchorX, anchorY) {
+                        setScaleIndex(editorRoot.selectedCanvasScaleIndex - 1, anchorX, anchorY)
+                    }
+
+                    onWidthChanged: ensureViewCenterBounds()
+                    onHeightChanged: ensureViewCenterBounds()
+                    onTextureHeightChanged: ensureViewCenterBounds()
 
                     Rectangle {
                         anchors.fill: parent
-                        color: "#242424"
-                        border.color: "#000000"
-                        border.width: 2
+                        color: "#2E2E2E"
                         antialiasing: false
                     }
 
-                    Canvas {
-                        id: checkerboard
+                    Item {
                         anchors.fill: parent
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        onPaint: {
-                            var ctx = getContext("2d")
-                            ctx.reset()
-                            var tile = 16
-                            for (var y = 0; y < height; y += tile) {
-                                for (var x = 0; x < width; x += tile) {
-                                    var isLight = ((Math.floor(x / tile) + Math.floor(y / tile)) % 2) === 0
-                                    ctx.fillStyle = isLight ? "#A8A8A8" : "#8D8D8D"
-                                    ctx.fillRect(x, y, tile, tile)
+                        clip: true
+
+                        Item {
+                            id: textureLayer
+                            width: canvasFrame.textureWidth * canvasFrame.pixelScale
+                            height: canvasFrame.textureHeight * canvasFrame.pixelScale
+                            x: Math.round(canvasFrame.width * 0.5 - canvasFrame.viewCenterX * canvasFrame.pixelScale)
+                            y: Math.round(canvasFrame.height * 0.5 - canvasFrame.viewCenterY * canvasFrame.pixelScale)
+
+                            Canvas {
+                                id: checkerboard
+                                anchors.fill: parent
+                                onWidthChanged: requestPaint()
+                                onHeightChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.reset()
+                                    var tile = 16
+                                    for (var y = 0; y < height; y += tile) {
+                                        for (var x = 0; x < width; x += tile) {
+                                            var isLight = ((Math.floor(x / tile) + Math.floor(y / tile)) % 2) === 0
+                                            ctx.fillStyle = isLight ? "#A8A8A8" : "#8D8D8D"
+                                            ctx.fillRect(x, y, tile, tile)
+                                        }
+                                    }
                                 }
                             }
+
+                            Image {
+                                id: textureImage
+                                anchors.fill: parent
+                                source: appController.editorPresenter.textureDataUrl
+                                fillMode: Image.Stretch
+                                asynchronous: true
+                                retainWhileLoading: true
+                                smooth: false
+                                mipmap: false
+                            }
+
+                            UVGuideOverlay {
+                                anchors.fill: parent
+                                visible: appController.editorPresenter.showUvGuide
+                                isLegacyFormat: appController.editorPresenter.projectFormat === "64x32"
+                            }
+
+                            Rectangle {
+                                readonly property bool brushLikeTool: appController.editorPresenter.activeTool === "Brush"
+                                                                       || appController.editorPresenter.activeTool === "Eraser"
+                                readonly property int previewRadius: brushLikeTool
+                                                                     ? Math.max(0, appController.editorPresenter.brushSize - 1)
+                                                                     : 0
+                                visible: editorRoot.hoverPixelHighlightEnabled && editorRoot.hoverPixelValid
+                                x: (editorRoot.hoverPixelX - previewRadius) * canvasFrame.pixelScale
+                                y: (editorRoot.hoverPixelY - previewRadius) * canvasFrame.pixelScale
+                                width: Math.max(1, (previewRadius * 2 + 1) * canvasFrame.pixelScale)
+                                height: Math.max(1, (previewRadius * 2 + 1) * canvasFrame.pixelScale)
+                                color: "#80FFFFFF"
+                                border.color: "#FFFFFFFF"
+                                border.width: 1
+                                antialiasing: false
+                            }
+
+                            Rectangle {
+                                visible: showSelectionOverlay && appController.editorPresenter.hasSelection
+                                x: appController.editorPresenter.selectionX * canvasFrame.pixelScale
+                                y: appController.editorPresenter.selectionY * canvasFrame.pixelScale
+                                width: Math.max(1, appController.editorPresenter.selectionWidth * canvasFrame.pixelScale)
+                                height: Math.max(1, appController.editorPresenter.selectionHeight * canvasFrame.pixelScale)
+                                color: "#30FFFFFF"
+                                border.color: "#FFFFFFFF"
+                                border.width: 1
+                                antialiasing: false
+                            }
                         }
-                    }
-
-                    Image {
-                        id: textureImage
-                        anchors.fill: parent
-                        source: appController.editorPresenter.textureDataUrl
-                        fillMode: Image.Stretch
-                        asynchronous: true
-                        retainWhileLoading: true
-                        smooth: false
-                        mipmap: false
-                    }
-
-                    UVGuideOverlay {
-                        anchors.fill: parent
-                        visible: appController.editorPresenter.showUvGuide
                     }
 
                     MouseArea {
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton
-                        onPressed: handlePress(mouse)
-                        onPositionChanged: if (pressed) handleMove(mouse)
-                        onReleased: handleRelease(mouse)
+                        hoverEnabled: true
+                        onWheel: function(wheel) {
+                            if (!(wheel.modifiers & Qt.ControlModifier)) {
+                                var visibleWidth = canvasFrame.width / canvasFrame.pixelScale
+                                var visibleHeight = canvasFrame.height / canvasFrame.pixelScale
+
+                                if (wheel.modifiers & Qt.ShiftModifier) {
+                                    if (wheel.pixelDelta.x !== 0) {
+                                        canvasFrame.panByTextureDelta(-wheel.pixelDelta.x / canvasFrame.pixelScale, 0)
+                                    } else if (wheel.pixelDelta.y !== 0) {
+                                        canvasFrame.panByTextureDelta(-wheel.pixelDelta.y / canvasFrame.pixelScale, 0)
+                                    } else if (wheel.angleDelta.y !== 0) {
+                                        canvasFrame.panByTextureDelta(-(wheel.angleDelta.y / 120) * Math.max(1, visibleWidth * 0.12), 0)
+                                    }
+                                } else {
+                                    if (wheel.pixelDelta.y !== 0) {
+                                        canvasFrame.panByTextureDelta(0, -wheel.pixelDelta.y / canvasFrame.pixelScale)
+                                    } else if (wheel.angleDelta.y !== 0) {
+                                        canvasFrame.panByTextureDelta(0, -(wheel.angleDelta.y / 120) * Math.max(1, visibleHeight * 0.12))
+                                    }
+                                }
+                                wheel.accepted = true
+                                return
+                            }
+                            if (wheel.angleDelta.y > 0) {
+                                canvasFrame.zoomInAt(wheel.x, wheel.y)
+                            } else if (wheel.angleDelta.y < 0) {
+                                canvasFrame.zoomOutAt(wheel.x, wheel.y)
+                            }
+                            wheel.accepted = true
+                        }
+                        onPressed: function(mouse) { handlePress(mouse) }
+                        onPositionChanged: function(mouse) {
+                            updateHover(mouse)
+                            if (pressed) {
+                                handleMove(mouse)
+                            }
+                        }
+                        onReleased: function(mouse) { handleRelease(mouse) }
+                        onExited: editorRoot.hoverPixelValid = false
+
+                        function updateHover(mouseEvent) {
+                            var px = Math.floor((mouseEvent.x - textureLayer.x) / canvasFrame.pixelScale)
+                            var py = Math.floor((mouseEvent.y - textureLayer.y) / canvasFrame.pixelScale)
+                            var valid = px >= 0 && py >= 0 && px < canvasFrame.textureWidth && py < canvasFrame.textureHeight
+                            editorRoot.hoverPixelValid = valid
+                            if (valid) {
+                                editorRoot.hoverPixelX = px
+                                editorRoot.hoverPixelY = py
+                            }
+                        }
 
                         function handlePress(mouseEvent) {
-                            var px = Math.floor(mouseEvent.x / canvasFrame.zoom)
-                            var py = Math.floor(mouseEvent.y / canvasFrame.zoom)
+                            var px = Math.floor((mouseEvent.x - textureLayer.x) / canvasFrame.pixelScale)
+                            var py = Math.floor((mouseEvent.y - textureLayer.y) / canvasFrame.pixelScale)
+                            if (px < 0 || py < 0 || px >= canvasFrame.textureWidth || py >= canvasFrame.textureHeight) {
+                                return
+                            }
                             applyStrokeForSelectedLayer("begin", px, py)
                         }
 
                         function handleMove(mouseEvent) {
-                            var px = Math.floor(mouseEvent.x / canvasFrame.zoom)
-                            var py = Math.floor(mouseEvent.y / canvasFrame.zoom)
+                            var px = Math.floor((mouseEvent.x - textureLayer.x) / canvasFrame.pixelScale)
+                            var py = Math.floor((mouseEvent.y - textureLayer.y) / canvasFrame.pixelScale)
+                            if (px < 0 || py < 0 || px >= canvasFrame.textureWidth || py >= canvasFrame.textureHeight) {
+                                return
+                            }
                             applyStrokeForSelectedLayer("continue", px, py)
                         }
 
                         function handleRelease(mouseEvent) {
-                            var px = Math.floor(mouseEvent.x / canvasFrame.zoom)
-                            var py = Math.floor(mouseEvent.y / canvasFrame.zoom)
+                            if (canvasFrame.textureWidth <= 0 || canvasFrame.textureHeight <= 0) {
+                                return
+                            }
+                            var px = Math.floor((mouseEvent.x - textureLayer.x) / canvasFrame.pixelScale)
+                            var py = Math.floor((mouseEvent.y - textureLayer.y) / canvasFrame.pixelScale)
+                            px = Math.max(0, Math.min(canvasFrame.textureWidth - 1, px))
+                            py = Math.max(0, Math.min(canvasFrame.textureHeight - 1, py))
                             applyStrokeForSelectedLayer("end", px, py)
+                            if (appController.editorPresenter.activeTool === "Move" && !keepSelectionAfterMove) {
+                                appController.editorPresenter.clearSelection()
+                            }
                         }
                     }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.leftMargin: 12
+                    anchors.topMargin: 12
+                    spacing: 0
+                    z: 3
+
+                    Row {
+                        spacing: 10
+
+                        Text {
+                            text: "Scale: " + editorRoot.canvasScaleOptions[editorRoot.selectedCanvasScaleIndex].label
+                            color: "#FFFFFF"
+                            style: Text.Outline
+                            styleColor: "#000000"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+
+                        Text {
+                            text: editorRoot.hoverPixelValid
+                                  ? "X: " + editorRoot.hoverPixelX + "  Y: " + editorRoot.hoverPixelY
+                                  : "X: -  Y: -"
+                            color: "#FFFFFF"
+                            style: Text.Outline
+                            styleColor: "#000000"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                    }
+                }
+
+                Shortcut {
+                    sequence: "Ctrl++"
+                    onActivated: canvasFrame.zoomInAt(canvasFrame.width * 0.5, canvasFrame.height * 0.5)
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+="
+                    onActivated: canvasFrame.zoomInAt(canvasFrame.width * 0.5, canvasFrame.height * 0.5)
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+-"
+                    onActivated: canvasFrame.zoomOutAt(canvasFrame.width * 0.5, canvasFrame.height * 0.5)
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+F"
+                    onActivated: {
+                        appController.editorPresenter.setFillContiguous(false)
+                        appController.editorPresenter.setTool("Fill")
+                    }
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+D"
+                    onActivated: duplicateSelectedLayer()
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+T"
+                    onActivated: addLayer()
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+?"
+                    onActivated: toggleShortcutsDialog()
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+/"
+                    onActivated: toggleShortcutsDialog()
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+Shift+/"
+                    onActivated: toggleShortcutsDialog()
+                }
+
+                Shortcut {
+                    sequence: "Delete"
+                    enabled: !isAnyInlineEditorActive()
+                    onActivated: requestDeleteSelectedLayer()
+                }
+
+                Shortcut {
+                    sequence: "Up"
+                    onActivated: selectLayerByOffset(-1)
+                }
+
+                Shortcut {
+                    sequence: "Down"
+                    onActivated: selectLayerByOffset(1)
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+Up"
+                    onActivated: moveSelectedLayerByOffset(-1)
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+Down"
+                    onActivated: moveSelectedLayerByOffset(1)
+                }
+
+                Shortcut {
+                    sequence: "["
+                    onActivated: moveSelectedLayerToExtreme(true)
+                }
+
+                Shortcut {
+                    sequence: "]"
+                    onActivated: moveSelectedLayerToExtreme(false)
+                }
+
+                Shortcut {
+                    sequence: "Left"
+                    onActivated: switchStatusTabByOffset(-1)
+                }
+
+                Shortcut {
+                    sequence: "Right"
+                    onActivated: switchStatusTabByOffset(1)
                 }
             }
 
@@ -951,7 +1585,7 @@ Item {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 236
+                        Layout.preferredHeight: 268
                         color: "#2A2A2A"
                         antialiasing: false
 
@@ -960,35 +1594,58 @@ Item {
                             anchors.margins: 8
                             spacing: 6
 
-                            Text {
-                                text: "3D Preview"
-                                color: "#EDEDED"
-                                font.pixelSize: 12
-                                font.bold: true
-                            }
-
-                            Image {
+                            Rectangle {
                                 Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                source: appController.editorPresenter.textureDataUrl
-                                asynchronous: true
-                                retainWhileLoading: true
-                                smooth: false
-                                fillMode: Image.PreserveAspectFit
-                            }
+                                Layout.preferredHeight: width * (2 / 3)
+                                color: "#1E1E1E"
+                                antialiasing: false
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 4
-                                CheckBox {
-                                    text: "Head"
-                                    checked: appController.editorPresenter.headVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("Head", checked)
-                                }
-                                CheckBox {
-                                    text: "Torso"
-                                    checked: appController.editorPresenter.torsoVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("Torso", checked)
+                                View3D {
+                                    anchors.fill: parent
+                                    anchors.margins: 6
+                                    environment: SceneEnvironment {
+                                        backgroundMode: SceneEnvironment.Color
+                                        clearColor: "#151515"
+                                    }
+
+                                    PerspectiveCamera {
+                                        id: previewCamera
+                                        position: Qt.vector3d(0, 42, 220)
+                                        eulerRotation.x: -7
+                                        clipNear: 1
+                                        clipFar: 1000
+                                    }
+
+                                    DirectionalLight {
+                                        eulerRotation.x: -35
+                                        eulerRotation.y: 35
+                                        brightness: 1.4
+                                    }
+
+                                    DirectionalLight {
+                                        eulerRotation.x: 40
+                                        eulerRotation.y: -135
+                                        brightness: 0.45
+                                    }
+
+                                    Node {
+                                        id: characterPivot
+                                        y: -54
+                                        scale: Qt.vector3d(42, 42, 42)
+                                        eulerRotation: Qt.vector3d(-6, 28, 0)
+
+                                        NumberAnimation on eulerRotation.y {
+                                            from: 28
+                                            to: 388
+                                            duration: 14000
+                                            loops: Animation.Infinite
+                                            running: true
+                                        }
+
+                                        RuntimeLoader {
+                                            source: Qt.resolvedUrl("../../assets/models/rig.glb")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1039,6 +1696,7 @@ Item {
                                     delegate: Item {
                                         id: layerRow
                                         required property int index
+                                        required property string layerId
                                         required property string label
                                         required property bool isVisible
                                         required property int opacityPercent
@@ -1157,8 +1815,30 @@ Item {
                                                     Rectangle {
                                                         Layout.preferredWidth: 16
                                                         Layout.preferredHeight: 16
-                                                        color: "#3A3A3A"
+                                                        color: "#3B3B3B"
+                                                        border.color: "#000000"
+                                                        border.width: 1
                                                         antialiasing: false
+
+                                                        Button {
+                                                            anchors.fill: parent
+                                                            padding: 0
+                                                            text: isVisible ? "V" : "-"
+                                                            onClicked: toggleLayerVisibility(index)
+                                                            background: Rectangle {
+                                                                color: "transparent"
+                                                                border.width: 0
+                                                                antialiasing: false
+                                                            }
+                                                            contentItem: Text {
+                                                                text: parent.text
+                                                                color: "#EDEDED"
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                font.pixelSize: 10
+                                                                font.bold: true
+                                                            }
+                                                        }
                                                     }
 
                                                     Text {
@@ -1175,28 +1855,6 @@ Item {
                                                         color: "#D6D6D6"
                                                         font.pixelSize: 10
                                                         Layout.alignment: Qt.AlignVCenter
-                                                    }
-
-                                                    Button {
-                                                        Layout.preferredWidth: 20
-                                                        Layout.preferredHeight: 20
-                                                        padding: 0
-                                                        text: isVisible ? "V" : "-"
-                                                        onClicked: toggleLayerVisibility(index)
-                                                        background: Rectangle {
-                                                            color: "#3B3B3B"
-                                                            border.color: "#000000"
-                                                            border.width: 1
-                                                            antialiasing: false
-                                                        }
-                                                        contentItem: Text {
-                                                            text: parent.text
-                                                            color: "#EDEDED"
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            font.pixelSize: 10
-                                                            font.bold: true
-                                                        }
                                                     }
 
                                                 }
@@ -1232,7 +1890,7 @@ Item {
 
                                                 MouseArea {
                                                     anchors.fill: parent
-                                                    onClicked: deleteSelectedLayer()
+                                                    onClicked: requestDeleteSelectedLayer()
                                                 }
                                             }
                                         }
@@ -1289,10 +1947,10 @@ Item {
                                             editingOpacityValue = false
                                         }
                                         onPressedChanged: {
+                                            layerOpacitySliderActive = pressed
                                             if (!pressed) {
                                                 pendingLayerPresentationUpdate = false
                                                 layerPresentationUpdateTimer.stop()
-                                                updatePresenterLayerParamsFromModel()
                                                 commitOpacityEdit(String(Math.round(value)))
                                             }
                                         }
@@ -1311,8 +1969,10 @@ Item {
                                     }
 
                                     SolidActionButton {
-                                        Layout.fillWidth: true
-                                        text: "Duplicate Selected"
+                                        Layout.preferredWidth: 40
+                                        Layout.preferredHeight: 40
+                                        iconSource: "qrc:/qt/qml/SkinLab/assets/icons/app/fi-rs-copy-alt.svg"
+                                        iconSize: 14
                                         fillColor: "#3B3B3B"
                                         onClicked: duplicateSelectedLayer()
                                     }
@@ -1324,55 +1984,346 @@ Item {
                             color: "#2A2A2A"
                             antialiasing: false
 
-                            ColumnLayout {
+                            ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 8
-                                spacing: 6
+                                clip: true
 
-                                CheckBox {
-                                    text: "Show UV Guide"
-                                    checked: appController.editorPresenter.showUvGuide
-                                    onToggled: appController.editorPresenter.setShowUvGuide(checked)
-                                }
-                                CheckBox {
-                                    text: "Isolation Mode"
-                                    checked: appController.editorPresenter.isolateMode
-                                    onToggled: appController.editorPresenter.setIsolateMode(checked)
-                                }
-                                ComboBox {
-                                    Layout.fillWidth: true
-                                    model: ["Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg"]
-                                    onActivated: appController.editorPresenter.setIsolatedPart(currentText)
-                                }
-                                CheckBox {
-                                    text: "Head"
-                                    checked: appController.editorPresenter.headVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("Head", checked)
-                                }
-                                CheckBox {
-                                    text: "Torso"
-                                    checked: appController.editorPresenter.torsoVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("Torso", checked)
-                                }
-                                CheckBox {
-                                    text: "Left Arm"
-                                    checked: appController.editorPresenter.leftArmVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("LeftArm", checked)
-                                }
-                                CheckBox {
-                                    text: "Right Arm"
-                                    checked: appController.editorPresenter.rightArmVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("RightArm", checked)
-                                }
-                                CheckBox {
-                                    text: "Left Leg"
-                                    checked: appController.editorPresenter.leftLegVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("LeftLeg", checked)
-                                }
-                                CheckBox {
-                                    text: "Right Leg"
-                                    checked: appController.editorPresenter.rightLegVisible
-                                    onToggled: appController.editorPresenter.setPartVisible("RightLeg", checked)
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Text {
+                                        text: "Tool: " + appController.editorPresenter.activeTool
+                                        color: "#EDEDED"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Brush"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Text {
+                                            visible: !editingBrushTransparencyValue
+                                            text: "Transparency: " + (100 - appController.editorPresenter.brushOpacity) + "%"
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+
+                                            TapHandler {
+                                                onTapped: beginBrushTransparencyEdit()
+                                            }
+                                        }
+
+                                        TextField {
+                                            visible: editingBrushTransparencyValue
+                                            Layout.preferredWidth: 88
+                                            text: brushTransparencyInputText
+                                            validator: IntValidator { bottom: 0; top: 100 }
+                                            color: "#EDEDED"
+                                            selectByMouse: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            background: Rectangle {
+                                                color: "#3B3B3B"
+                                                border.color: "#000000"
+                                                border.width: 1
+                                                antialiasing: false
+                                            }
+                                            onVisibleChanged: if (visible) forceActiveFocus()
+                                            onAccepted: commitBrushTransparency(text)
+                                            onEditingFinished: if (visible) commitBrushTransparency(text)
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 0
+                                                to: 100
+                                                stepSize: 1
+                                                value: 100 - appController.editorPresenter.brushOpacity
+                                                onMoved: {
+                                                    appController.editorPresenter.setBrushOpacity(Math.round(100 - value))
+                                                    brushTransparencyInputText = String(Math.round(value))
+                                                    editingBrushTransparencyValue = false
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: !editingToolSizeValue
+                                            text: "Size: " + appController.editorPresenter.brushSize
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+
+                                            TapHandler {
+                                                onTapped: beginToolSizeEdit()
+                                            }
+                                        }
+
+                                        TextField {
+                                            visible: editingToolSizeValue
+                                            Layout.preferredWidth: 88
+                                            text: toolSizeInputText
+                                            validator: IntValidator { bottom: 1; top: 256 }
+                                            color: "#EDEDED"
+                                            selectByMouse: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            background: Rectangle {
+                                                color: "#3B3B3B"
+                                                border.color: "#000000"
+                                                border.width: 1
+                                                antialiasing: false
+                                            }
+                                            onVisibleChanged: if (visible) forceActiveFocus()
+                                            onAccepted: commitBrushSize(text)
+                                            onEditingFinished: if (visible) commitBrushSize(text)
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 1
+                                                to: 256
+                                                stepSize: 1
+                                                value: appController.editorPresenter.brushSize
+                                                onMoved: {
+                                                    appController.editorPresenter.setBrushSize(Math.round(value))
+                                                    toolSizeInputText = String(Math.round(value))
+                                                    editingToolSizeValue = false
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Eraser"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Text {
+                                            visible: !editingToolSizeValue
+                                            text: "Size: " + appController.editorPresenter.brushSize
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+
+                                            TapHandler {
+                                                onTapped: beginToolSizeEdit()
+                                            }
+                                        }
+
+                                        TextField {
+                                            visible: editingToolSizeValue
+                                            Layout.preferredWidth: 88
+                                            text: toolSizeInputText
+                                            validator: IntValidator { bottom: 1; top: 256 }
+                                            color: "#EDEDED"
+                                            selectByMouse: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            background: Rectangle {
+                                                color: "#3B3B3B"
+                                                border.color: "#000000"
+                                                border.width: 1
+                                                antialiasing: false
+                                            }
+                                            onVisibleChanged: if (visible) forceActiveFocus()
+                                            onAccepted: commitBrushSize(text)
+                                            onEditingFinished: if (visible) commitBrushSize(text)
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 1
+                                                to: 256
+                                                stepSize: 1
+                                                value: appController.editorPresenter.brushSize
+                                                onMoved: {
+                                                    appController.editorPresenter.setBrushSize(Math.round(value))
+                                                    toolSizeInputText = String(Math.round(value))
+                                                    editingToolSizeValue = false
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Fill"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        CheckBox {
+                                            text: "Contiguous Fill"
+                                            checked: appController.editorPresenter.fillContiguous
+                                            onToggled: appController.editorPresenter.setFillContiguous(checked)
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Eyedropper"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Text {
+                                            text: "Picked Color Target"
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+                                        }
+                                        ComboBox {
+                                            Layout.fillWidth: true
+                                            model: ["Active", "Primary", "Secondary"]
+                                            currentIndex: eyedropperTarget === "Primary" ? 1 : (eyedropperTarget === "Secondary" ? 2 : 0)
+                                            onActivated: eyedropperTarget = currentText
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Selection"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        CheckBox {
+                                            text: "Show Selection Overlay"
+                                            checked: showSelectionOverlay
+                                            onToggled: showSelectionOverlay = checked
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Move"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        CheckBox {
+                                            text: "Keep Selection After Move"
+                                            checked: keepSelectionAfterMove
+                                            onToggled: keepSelectionAfterMove = checked
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        visible: appController.editorPresenter.activeTool === "Replace Color"
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Text {
+                                            visible: !editingToleranceValue
+                                            text: "Tolerance: " + appController.editorPresenter.tolerance
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+
+                                            TapHandler {
+                                                onTapped: beginToleranceEdit()
+                                            }
+                                        }
+
+                                        TextField {
+                                            visible: editingToleranceValue
+                                            Layout.preferredWidth: 88
+                                            text: toleranceInputText
+                                            validator: IntValidator { bottom: 0; top: 255 }
+                                            color: "#EDEDED"
+                                            selectByMouse: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            background: Rectangle {
+                                                color: "#3B3B3B"
+                                                border.color: "#000000"
+                                                border.width: 1
+                                                antialiasing: false
+                                            }
+                                            onVisibleChanged: if (visible) forceActiveFocus()
+                                            onAccepted: commitTolerance(text)
+                                            onEditingFinished: if (visible) commitTolerance(text)
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 0
+                                                to: 255
+                                                stepSize: 1
+                                                value: appController.editorPresenter.tolerance
+                                                onMoved: {
+                                                    appController.editorPresenter.setTolerance(Math.round(value))
+                                                    toleranceInputText = String(Math.round(value))
+                                                    editingToleranceValue = false
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 1
+                                        color: "#3B3B3B"
+                                        antialiasing: false
+                                    }
+
+                                    Text {
+                                        text: "Workspace"
+                                        color: "#EDEDED"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
+                                    CheckBox {
+                                        text: "Show UV Guide"
+                                        checked: appController.editorPresenter.showUvGuide
+                                        onToggled: appController.editorPresenter.setShowUvGuide(checked)
+                                    }
+                                    CheckBox {
+                                        text: "Hover Pixel Highlight"
+                                        checked: editorRoot.hoverPixelHighlightEnabled
+                                        onToggled: editorRoot.hoverPixelHighlightEnabled = checked
+                                    }
+                                    CheckBox {
+                                        text: "Isolation Mode"
+                                        checked: appController.editorPresenter.isolateMode
+                                        onToggled: appController.editorPresenter.setIsolateMode(checked)
+                                    }
+                                    ComboBox {
+                                        Layout.fillWidth: true
+                                        model: ["Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg"]
+                                        onActivated: appController.editorPresenter.setIsolatedPart(currentText)
+                                    }
+                                    CheckBox {
+                                        text: "Head"
+                                        checked: appController.editorPresenter.headVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("Head", checked)
+                                    }
+                                    CheckBox {
+                                        text: "Torso"
+                                        checked: appController.editorPresenter.torsoVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("Torso", checked)
+                                    }
+                                    CheckBox {
+                                        text: "Left Arm"
+                                        checked: appController.editorPresenter.leftArmVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("LeftArm", checked)
+                                    }
+                                    CheckBox {
+                                        text: "Right Arm"
+                                        checked: appController.editorPresenter.rightArmVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("RightArm", checked)
+                                    }
+                                    CheckBox {
+                                        text: "Left Leg"
+                                        checked: appController.editorPresenter.leftLegVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("LeftLeg", checked)
+                                    }
+                                    CheckBox {
+                                        text: "Right Leg"
+                                        checked: appController.editorPresenter.rightLegVisible
+                                        onToggled: appController.editorPresenter.setPartVisible("RightLeg", checked)
+                                    }
                                 }
                             }
                         }
@@ -1383,7 +2334,7 @@ Item {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "History panel plug"
+                                text: "History panel disabled"
                                 color: "#CCCCCC"
                             }
                         }

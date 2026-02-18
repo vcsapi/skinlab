@@ -1,4 +1,5 @@
 #include "NewProjectPresenter.h"
+#include <QtGlobal>
 
 namespace skinlab {
 
@@ -59,6 +60,51 @@ SkinFormat NewProjectPresenter::selectedFormat() const
 SkinModelType NewProjectPresenter::selectedModel() const
 {
     return m_model;
+}
+
+int NewProjectPresenter::templateOption() const
+{
+    return m_templateOption;
+}
+
+void NewProjectPresenter::setTemplateOption(int option)
+{
+    const int next = qBound(0, option, 3);
+    if (m_templateOption == next) {
+        return;
+    }
+    m_templateOption = next;
+    emit templateOptionChanged();
+}
+
+QString NewProjectPresenter::importUsername() const
+{
+    return m_importUsername;
+}
+
+void NewProjectPresenter::setImportUsername(const QString &username)
+{
+    if (m_importUsername == username) {
+        return;
+    }
+    m_importUsername = username;
+    emit importUsernameChanged();
+}
+
+QString NewProjectPresenter::selectedTemplateId() const
+{
+    switch (m_templateOption) {
+    case 0:
+        return QStringLiteral("blank_skin");
+    case 1:
+        return QStringLiteral("skinlab_default");
+    case 2:
+        return QStringLiteral("import_file");
+    case 3:
+        return QStringLiteral("import_username");
+    default:
+        return QStringLiteral("skinlab_default");
+    }
 }
 
 }

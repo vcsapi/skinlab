@@ -37,6 +37,8 @@ void AppController::createProjectAndOpenEditor()
     m_editorPresenter.createBlankProject(m_newProjectPresenter.projectName(),
                                          m_newProjectPresenter.format(),
                                          m_newProjectPresenter.model());
+    m_editorPresenter.setProjectSetupMetadata(m_newProjectPresenter.selectedTemplateId(),
+                                              m_newProjectPresenter.importUsername());
     m_router.goToEditor();
 }
 
