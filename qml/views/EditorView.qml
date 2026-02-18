@@ -44,6 +44,7 @@ Item {
     property string toolSizeInputText: "1"
     property bool editingToleranceValue: false
     property string toleranceInputText: "0"
+    property bool swapCanvasAndPreview: false
     readonly property var shortcutsHelpEntries: [
         { key: "Ctrl+?", action: "Show shortcuts panel" },
         { key: "Ctrl+Z", action: "Undo" },
@@ -170,6 +171,27 @@ Item {
         } else {
             shortcutsDialog.open()
         }
+    }
+
+    function toggleCanvasPreviewSwap() {
+        swapCanvasAndPreview = !swapCanvasAndPreview
+    }
+
+    function applyCanvasPreviewSwap() {
+        if (!canvasFrame || !previewViewport || !centerCanvasHost || !centerPreviewHost || !rightPreviewHost || !rightCanvasHost) {
+            return
+        }
+        var canvasTarget = swapCanvasAndPreview ? rightCanvasHost : centerCanvasHost
+        var previewTarget = swapCanvasAndPreview ? centerPreviewHost : rightPreviewHost
+
+        if (canvasFrame.parent !== canvasTarget) {
+            canvasFrame.parent = canvasTarget
+        }
+        if (previewViewport.parent !== previewTarget) {
+            previewViewport.parent = previewTarget
+        }
+        canvasFrame.anchors.fill = canvasTarget
+        previewViewport.anchors.fill = previewTarget
     }
 
     function commitBrushTransparency(inputText) {
@@ -665,7 +687,10 @@ Item {
         syncLayerModel()
         updatePresenterLayerParamsFromModel()
         persistLayerModel()
+        applyCanvasPreviewSwap()
     }
+
+    onSwapCanvasAndPreviewChanged: applyCanvasPreviewSwap()
 
     Connections {
         target: appController.editorPresenter
@@ -1168,6 +1193,16 @@ Item {
                 }
 
                 Item {
+                    id: centerCanvasHost
+                    anchors.fill: parent
+                }
+
+                Item {
+                    id: centerPreviewHost
+                    anchors.fill: parent
+                }
+
+                Item {
                     id: canvasFrame
                     anchors.fill: parent
                     anchors.margins: 0
@@ -1407,6 +1442,7 @@ Item {
                 }
 
                 Column {
+                    visible: !swapCanvasAndPreview
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.leftMargin: 12
@@ -1532,6 +1568,12 @@ Item {
                     sequence: "Right"
                     onActivated: switchStatusTabByOffset(1)
                 }
+
+                Shortcut {
+                    sequence: "Tab"
+                    enabled: !isAnyInlineEditorActive()
+                    onActivated: toggleCanvasPreviewSwap()
+                }
             }
 
             Rectangle {
@@ -1550,6 +1592,16 @@ Item {
                         Layout.preferredHeight: 268
                         color: "#151515"
                         antialiasing: false
+
+                        Item {
+                            id: rightPreviewHost
+                            anchors.fill: parent
+                        }
+
+                        Item {
+                            id: rightCanvasHost
+                            anchors.fill: parent
+                        }
 
                         Rectangle {
                             id: previewViewport
