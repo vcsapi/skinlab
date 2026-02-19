@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 import QtQuick3D
 import QtQuick3D.AssetUtils
 import SkinLab
@@ -42,9 +43,24 @@ Item {
     property string brushTransparencyInputText: "0"
     property bool editingToolSizeValue: false
     property string toolSizeInputText: "1"
+    property bool editingBrushRoundingValue: false
+    property string brushRoundingInputText: "0"
     property bool editingToleranceValue: false
     property string toleranceInputText: "0"
     property bool swapCanvasAndPreview: false
+    property bool overlayDisabledFor3DPaint: false
+    property bool wheelSizeKeyPressed: false
+    property bool wheelTransparencyKeyPressed: false
+    property bool wheelRoundingKeyPressed: false
+    property bool showViewportModeToggleButton: true
+    property bool showOverlayToggleButton: true
+    property bool showScaleLabel: true
+    property bool showCoordinateLabel: true
+    readonly property real defaultPreviewOrbitYaw: 0
+    readonly property real defaultPreviewOrbitPitch: 0
+    readonly property real defaultPreviewPanX: 0
+    readonly property real defaultPreviewPanY: -42
+    readonly property real defaultPreviewCameraDistance: 160
     readonly property var shortcutsHelpEntries: [
         { key: "Ctrl+?", action: "Show shortcuts panel" },
         { key: "Ctrl+Z", action: "Undo" },
@@ -57,9 +73,39 @@ Item {
         { key: "[ / ]", action: "Move selected layer to top/bottom" },
         { key: "Left / Right", action: "Switch Layers/Settings tabs" },
         { key: "Ctrl+F", action: "Switch to Fill tool" },
+        { key: "Ctrl+R", action: "Toggle overlay display mode for 3D paint" },
+        { key: "D+Wheel", action: "Brush transparency" },
+        { key: "S+Wheel", action: "Brush size" },
+        { key: "G+Wheel", action: "Brush rounding" },
+        { key: "Shift+Wheel", action: "Pan canvas horizontally" },
+        { key: "1..0", action: "Set selected layer opacity (10%..100%)" },
         { key: "Ctrl++ / Ctrl+-", action: "Zoom in/out" },
         { key: "X", action: "Swap primary/secondary colors" }
     ]
+    Keys.onPressed: function(event) {
+        if (event.isAutoRepeat) {
+            return
+        }
+        if (event.key === Qt.Key_S) {
+            wheelSizeKeyPressed = true
+        } else if (event.key === Qt.Key_D) {
+            wheelTransparencyKeyPressed = true
+        } else if (event.key === Qt.Key_G) {
+            wheelRoundingKeyPressed = true
+        }
+    }
+    Keys.onReleased: function(event) {
+        if (event.isAutoRepeat) {
+            return
+        }
+        if (event.key === Qt.Key_S) {
+            wheelSizeKeyPressed = false
+        } else if (event.key === Qt.Key_D) {
+            wheelTransparencyKeyPressed = false
+        } else if (event.key === Qt.Key_G) {
+            wheelRoundingKeyPressed = false
+        }
+    }
     property int selectedCanvasScaleIndex: 4
     readonly property var canvasScaleOptions: [
         { label: "1024x1224", width: 1024, height: 1224 },
@@ -166,15 +212,87 @@ Item {
     }
 
     function toggleShortcutsDialog() {
-        if (shortcutsDialog.visible) {
-            shortcutsDialog.close()
+        if (shortcutsWindow.visible) {
+            shortcutsWindow.close()
         } else {
-            shortcutsDialog.open()
+            shortcutsWindow.show()
+            shortcutsWindow.requestActivate()
         }
     }
 
     function toggleCanvasPreviewSwap() {
         swapCanvasAndPreview = !swapCanvasAndPreview
+    }
+
+    function setOverlayDisabledFor3DPaint(disabled) {
+        if (overlayDisabledFor3DPaint === disabled) {
+            return
+        }
+        overlayDisabledFor3DPaint = disabled
+        updatePresenterLayerParamsFromModel()
+    }
+
+    function textureOverlayRegions() {
+        if (appController.editorPresenter.projectFormat === "64x32") {
+            return [
+                { x: 40, y: 0, w: 8, h: 8 },
+                { x: 48, y: 0, w: 8, h: 8 },
+                { x: 32, y: 8, w: 8, h: 8 },
+                { x: 40, y: 8, w: 8, h: 8 },
+                { x: 48, y: 8, w: 8, h: 8 },
+                { x: 56, y: 8, w: 8, h: 8 }
+            ]
+        }
+        return [
+            { x: 40, y: 0, w: 8, h: 8 },
+            { x: 48, y: 0, w: 8, h: 8 },
+            { x: 32, y: 8, w: 8, h: 8 },
+            { x: 40, y: 8, w: 8, h: 8 },
+            { x: 48, y: 8, w: 8, h: 8 },
+            { x: 56, y: 8, w: 8, h: 8 },
+            { x: 20, y: 32, w: 8, h: 4 },
+            { x: 28, y: 32, w: 8, h: 4 },
+            { x: 16, y: 36, w: 4, h: 12 },
+            { x: 20, y: 36, w: 8, h: 12 },
+            { x: 28, y: 36, w: 4, h: 12 },
+            { x: 32, y: 36, w: 8, h: 12 },
+            { x: 44, y: 32, w: 4, h: 4 },
+            { x: 48, y: 32, w: 4, h: 4 },
+            { x: 40, y: 36, w: 4, h: 12 },
+            { x: 44, y: 36, w: 4, h: 12 },
+            { x: 48, y: 36, w: 4, h: 12 },
+            { x: 52, y: 36, w: 4, h: 12 },
+            { x: 4, y: 32, w: 4, h: 4 },
+            { x: 8, y: 32, w: 4, h: 4 },
+            { x: 0, y: 36, w: 4, h: 12 },
+            { x: 4, y: 36, w: 4, h: 12 },
+            { x: 8, y: 36, w: 4, h: 12 },
+            { x: 12, y: 36, w: 4, h: 12 },
+            { x: 52, y: 48, w: 4, h: 4 },
+            { x: 56, y: 48, w: 4, h: 4 },
+            { x: 48, y: 52, w: 4, h: 12 },
+            { x: 52, y: 52, w: 4, h: 12 },
+            { x: 56, y: 52, w: 4, h: 12 },
+            { x: 60, y: 52, w: 4, h: 12 },
+            { x: 4, y: 48, w: 4, h: 4 },
+            { x: 8, y: 48, w: 4, h: 4 },
+            { x: 0, y: 52, w: 4, h: 12 },
+            { x: 4, y: 52, w: 4, h: 12 },
+            { x: 8, y: 52, w: 4, h: 12 },
+            { x: 12, y: 52, w: 4, h: 12 }
+        ]
+    }
+
+    function textureLayerKindAt(px, py) {
+        var overlayRegions = textureOverlayRegions()
+        for (var i = 0; i < overlayRegions.length; ++i) {
+            var region = overlayRegions[i]
+            if (px >= region.x && py >= region.y
+                    && px < region.x + region.w && py < region.y + region.h) {
+                return "Overlay"
+            }
+        }
+        return "Base"
     }
 
     function applyCanvasPreviewSwap() {
@@ -218,6 +336,61 @@ Item {
     function beginToolSizeEdit() {
         toolSizeInputText = String(appController.editorPresenter.brushSize)
         editingToolSizeValue = true
+    }
+
+    function commitBrushRounding(inputText) {
+        var rounding = clampInt(inputText, 0, 100, appController.editorPresenter.brushRounding)
+        appController.editorPresenter.setBrushRounding(rounding)
+        brushRoundingInputText = String(rounding)
+        editingBrushRoundingValue = false
+        returnKeyboardFocusToEditor()
+    }
+
+    function beginBrushRoundingEdit() {
+        brushRoundingInputText = String(appController.editorPresenter.brushRounding)
+        editingBrushRoundingValue = true
+    }
+
+    function adjustBrushTransparencyBy(delta) {
+        var currentTransparency = Math.round(100 - appController.editorPresenter.brushOpacity)
+        var nextTransparency = Math.max(0, Math.min(100, currentTransparency + delta))
+        appController.editorPresenter.setBrushOpacity(100 - nextTransparency)
+        brushTransparencyInputText = String(nextTransparency)
+        editingBrushTransparencyValue = false
+    }
+
+    function adjustBrushSizeBy(delta) {
+        var nextSize = Math.max(1, Math.min(256, appController.editorPresenter.brushSize + delta))
+        appController.editorPresenter.setBrushSize(nextSize)
+        toolSizeInputText = String(nextSize)
+        editingToolSizeValue = false
+    }
+
+    function adjustBrushRoundingBy(delta) {
+        var nextRounding = Math.max(0, Math.min(100, appController.editorPresenter.brushRounding + delta))
+        appController.editorPresenter.setBrushRounding(nextRounding)
+        brushRoundingInputText = String(nextRounding)
+        editingBrushRoundingValue = false
+    }
+
+    function applyLayerOpacityShortcut(digit) {
+        if (digit < 0 || digit > 9) {
+            return
+        }
+        commitOpacityEdit(String(digit === 0 ? 100 : digit * 10))
+    }
+
+    function wheelNotchStep(wheel) {
+        if (wheel.angleDelta.y !== 0) {
+            return wheel.angleDelta.y > 0 ? 1 : -1
+        }
+        if (wheel.pixelDelta.y !== 0) {
+            return wheel.pixelDelta.y > 0 ? 1 : -1
+        }
+        if (wheel.pixelDelta.x !== 0) {
+            return wheel.pixelDelta.x > 0 ? 1 : -1
+        }
+        return 0
     }
 
     function commitTolerance(inputText) {
@@ -300,6 +473,7 @@ Item {
                 || editingOpacityValue
                 || editingBrushTransparencyValue
                 || editingToolSizeValue
+                || editingBrushRoundingValue
                 || editingToleranceValue
     }
 
@@ -535,7 +709,7 @@ Item {
             }
         }
         appController.editorPresenter.setLayerPresentation(baseVisible,
-                                                           overlayVisible,
+                                                           overlayDisabledFor3DPaint ? false : overlayVisible,
                                                            baseOpacity,
                                                            overlayOpacity)
     }
@@ -659,17 +833,32 @@ Item {
         }
     }
 
-    function applyStrokeForSelectedLayer(phase, x, y) {
-        if (!selectedLayerIsVisible()) {
+    function applyStrokeForSelectedLayer(phase, x, y, forceBaseLayer, preferredLayerKind) {
+        if (!forceBaseLayer && !preferredLayerKind && !selectedLayerIsVisible()) {
             return
         }
-        var selected = layersModel.get(selectedLayerIndex)
-        if (selected && String(selected.layerId || "").length > 0) {
-            appController.editorPresenter.setActiveLayerId(selected.layerId)
+        if (forceBaseLayer) {
+            appController.editorPresenter.setActiveLayer("Base")
+            if (phase === "begin") {
+                appController.editorPresenter.beginStroke(x, y)
+            } else if (phase === "continue") {
+                appController.editorPresenter.continueStroke(x, y)
+            } else if (phase === "end") {
+                appController.editorPresenter.endStroke(x, y)
+            }
+            return
+        }
+        if (preferredLayerKind === "Base" || preferredLayerKind === "Overlay") {
+            appController.editorPresenter.setActiveLayer(preferredLayerKind)
         } else {
-            var kind = selectedLayerKind()
-            if (kind === "Base" || kind === "Overlay") {
-                appController.editorPresenter.setActiveLayer(kind)
+            var selected = layersModel.get(selectedLayerIndex)
+            if (selected && String(selected.layerId || "").length > 0) {
+                appController.editorPresenter.setActiveLayerId(selected.layerId)
+            } else {
+                var kind = selectedLayerKind()
+                if (kind === "Base" || kind === "Overlay") {
+                    appController.editorPresenter.setActiveLayer(kind)
+                }
             }
         }
         if (phase === "begin") {
@@ -681,6 +870,20 @@ Item {
         }
     }
 
+    function resetPreviewCameraView() {
+        if (!previewViewport) {
+            return
+        }
+        previewViewport.orbitYaw = defaultPreviewOrbitYaw
+        previewViewport.orbitPitch = defaultPreviewOrbitPitch
+        previewViewport.panX = defaultPreviewPanX
+        previewViewport.panY = defaultPreviewPanY
+        previewViewport.cameraDistance = defaultPreviewCameraDistance
+        previewViewport.dragMode = 0
+        previewViewport.isPainting3D = false
+        previewViewport.lastPaintTexPoint = null
+    }
+
     Component.onCompleted: {
         applyActiveColorToPresenter()
         loadLayerModelFromPresenter()
@@ -688,8 +891,10 @@ Item {
         updatePresenterLayerParamsFromModel()
         persistLayerModel()
         applyCanvasPreviewSwap()
+        resetPreviewCameraView()
     }
 
+    onVisibleChanged: if (visible) resetPreviewCameraView()
     onSwapCanvasAndPreviewChanged: applyCanvasPreviewSwap()
 
     Connections {
@@ -794,26 +999,27 @@ Item {
         }
     }
 
-    Dialog {
-        id: shortcutsDialog
+    Window {
+        id: shortcutsWindow
         title: "Keyboard Shortcuts"
-        modal: true
-        standardButtons: Dialog.Close
-        anchors.centerIn: Overlay.overlay
         width: 560
         height: 440
+        visible: false
+        color: "#2A2A2A"
+        flags: Qt.Dialog
+        transientParent: editorRoot.Window.window
 
-        onAccepted: returnKeyboardFocusToEditor()
-        onRejected: returnKeyboardFocusToEditor()
+        onClosing: returnKeyboardFocusToEditor()
 
-        background: Rectangle {
-            color: "#2A2A2A"
-            border.color: "#000000"
-            border.width: 2
-            antialiasing: false
+        Shortcut {
+            sequence: "Esc"
+            context: Qt.WindowShortcut
+            onActivated: shortcutsWindow.close()
         }
 
-        contentItem: ColumnLayout {
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 12
             spacing: 8
 
             Text {
@@ -846,8 +1052,6 @@ Item {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 28
                             color: "#303030"
-                            border.color: "#000000"
-                            border.width: 1
                             antialiasing: false
 
                             RowLayout {
@@ -859,8 +1063,6 @@ Item {
                                     Layout.preferredWidth: 170
                                     Layout.fillHeight: true
                                     color: "#1F1F1F"
-                                    border.color: "#000000"
-                                    border.width: 1
                                     antialiasing: false
 
                                     Text {
@@ -932,32 +1134,61 @@ Item {
         }
     }
 
-    component TabButton: Item {
+    component TabButton: Button {
         id: tabButtonRoot
-        property string text: ""
         property bool active: false
-        signal clicked()
+        property Item previousTabButton: null
+        property Item nextTabButton: null
         implicitHeight: 28
+        focusPolicy: Qt.StrongFocus
+        activeFocusOnTab: true
 
-        Rectangle {
-            anchors.fill: parent
+        Keys.onPressed: function(event) {
+            var shiftPressed = (event.modifiers & Qt.ShiftModifier) !== 0
+            if (event.key === Qt.Key_Tab) {
+                if (shiftPressed && previousTabButton) {
+                    previousTabButton.forceActiveFocus()
+                } else if (!shiftPressed && nextTabButton) {
+                    nextTabButton.forceActiveFocus()
+                }
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Backtab && previousTabButton) {
+                previousTabButton.forceActiveFocus()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Left && previousTabButton) {
+                previousTabButton.forceActiveFocus()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Right && nextTabButton) {
+                nextTabButton.forceActiveFocus()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                tabButtonRoot.clicked()
+                event.accepted = true
+            }
+        }
+
+        background: Rectangle {
             color: tabButtonRoot.active ? "#128947" : "#2A2A2A"
-            border.color: "#000000"
-            border.width: 2
+            border.color: tabButtonRoot.activeFocus ? "#EDEDED" : "#000000"
+            border.width: tabButtonRoot.activeFocus ? 3 : 2
             antialiasing: false
         }
 
-        Text {
-            anchors.centerIn: parent
+        contentItem: Text {
             text: tabButtonRoot.text
             color: "#EDEDED"
             font.pixelSize: 12
             font.bold: true
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: tabButtonRoot.clicked()
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
         }
     }
 
@@ -1332,6 +1563,7 @@ Item {
                                 y: (editorRoot.hoverPixelY - previewRadius) * canvasFrame.pixelScale
                                 width: Math.max(1, (previewRadius * 2 + 1) * canvasFrame.pixelScale)
                                 height: Math.max(1, (previewRadius * 2 + 1) * canvasFrame.pixelScale)
+                                radius: Math.floor((Math.min(width, height) * appController.editorPresenter.brushRounding) / 200)
                                 color: "#80FFFFFF"
                                 border.color: "#FFFFFFFF"
                                 border.width: 1
@@ -1357,32 +1589,49 @@ Item {
                         acceptedButtons: Qt.LeftButton
                         hoverEnabled: true
                         onWheel: function(wheel) {
-                            if (!(wheel.modifiers & Qt.ControlModifier)) {
-                                var visibleWidth = canvasFrame.width / canvasFrame.pixelScale
-                                var visibleHeight = canvasFrame.height / canvasFrame.pixelScale
-
-                                if (wheel.modifiers & Qt.ShiftModifier) {
-                                    if (wheel.pixelDelta.x !== 0) {
-                                        canvasFrame.panByTextureDelta(-wheel.pixelDelta.x / canvasFrame.pixelScale, 0)
-                                    } else if (wheel.pixelDelta.y !== 0) {
-                                        canvasFrame.panByTextureDelta(-wheel.pixelDelta.y / canvasFrame.pixelScale, 0)
-                                    } else if (wheel.angleDelta.y !== 0) {
-                                        canvasFrame.panByTextureDelta(-(wheel.angleDelta.y / 120) * Math.max(1, visibleWidth * 0.12), 0)
-                                    }
-                                } else {
-                                    if (wheel.pixelDelta.y !== 0) {
-                                        canvasFrame.panByTextureDelta(0, -wheel.pixelDelta.y / canvasFrame.pixelScale)
-                                    } else if (wheel.angleDelta.y !== 0) {
-                                        canvasFrame.panByTextureDelta(0, -(wheel.angleDelta.y / 120) * Math.max(1, visibleHeight * 0.12))
-                                    }
+                            if (wheel.modifiers & Qt.ControlModifier) {
+                                if (wheel.angleDelta.y > 0) {
+                                    canvasFrame.zoomInAt(wheel.x, wheel.y)
+                                } else if (wheel.angleDelta.y < 0) {
+                                    canvasFrame.zoomOutAt(wheel.x, wheel.y)
                                 }
                                 wheel.accepted = true
                                 return
                             }
-                            if (wheel.angleDelta.y > 0) {
-                                canvasFrame.zoomInAt(wheel.x, wheel.y)
-                            } else if (wheel.angleDelta.y < 0) {
-                                canvasFrame.zoomOutAt(wheel.x, wheel.y)
+
+                            var shiftPressed = (wheel.modifiers & Qt.ShiftModifier) !== 0
+                            if (wheelRoundingKeyPressed || wheelTransparencyKeyPressed || wheelSizeKeyPressed) {
+                                var wheelStep = wheelNotchStep(wheel)
+                                if (wheelStep === 0) {
+                                    return
+                                }
+                                if (wheelRoundingKeyPressed) {
+                                    adjustBrushRoundingBy(wheelStep * 5)
+                                } else if (wheelTransparencyKeyPressed) {
+                                    adjustBrushTransparencyBy(wheelStep)
+                                } else if (wheelSizeKeyPressed) {
+                                    adjustBrushSizeBy(wheelStep)
+                                }
+                                wheel.accepted = true
+                                return
+                            }
+
+                            var visibleWidth = canvasFrame.width / canvasFrame.pixelScale
+                            var visibleHeight = canvasFrame.height / canvasFrame.pixelScale
+                            if (shiftPressed) {
+                                if (wheel.pixelDelta.x !== 0) {
+                                    canvasFrame.panByTextureDelta(-wheel.pixelDelta.x / canvasFrame.pixelScale, 0)
+                                } else if (wheel.pixelDelta.y !== 0) {
+                                    canvasFrame.panByTextureDelta(-wheel.pixelDelta.y / canvasFrame.pixelScale, 0)
+                                } else if (wheel.angleDelta.y !== 0) {
+                                    canvasFrame.panByTextureDelta(-(wheel.angleDelta.y / 120) * Math.max(1, visibleWidth * 0.12), 0)
+                                }
+                            } else {
+                                if (wheel.pixelDelta.y !== 0) {
+                                    canvasFrame.panByTextureDelta(0, -wheel.pixelDelta.y / canvasFrame.pixelScale)
+                                } else if (wheel.angleDelta.y !== 0) {
+                                    canvasFrame.panByTextureDelta(0, -(wheel.angleDelta.y / 120) * Math.max(1, visibleHeight * 0.12))
+                                }
                             }
                             wheel.accepted = true
                         }
@@ -1442,7 +1691,7 @@ Item {
                 }
 
                 Column {
-                    visible: !swapCanvasAndPreview
+                    visible: !swapCanvasAndPreview && (showScaleLabel || showCoordinateLabel)
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.leftMargin: 12
@@ -1454,6 +1703,7 @@ Item {
                         spacing: 10
 
                         Text {
+                            visible: showScaleLabel
                             text: "Scale: " + editorRoot.canvasScaleOptions[editorRoot.selectedCanvasScaleIndex].label
                             color: "#FFFFFF"
                             style: Text.Outline
@@ -1463,6 +1713,7 @@ Item {
                         }
 
                         Text {
+                            visible: showCoordinateLabel
                             text: editorRoot.hoverPixelValid
                                   ? "X: " + editorRoot.hoverPixelX + "  Y: " + editorRoot.hoverPixelY
                                   : "X: -  Y: -"
@@ -1472,6 +1723,124 @@ Item {
                             font.pixelSize: 11
                             font.bold: true
                         }
+                    }
+                }
+
+                Button {
+                    id: viewportModeToggle
+                    visible: showViewportModeToggleButton
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.topMargin: 12
+                    anchors.rightMargin: 12
+                    z: 4
+                    implicitWidth: 64
+                    implicitHeight: 28
+                    padding: 0
+                    hoverEnabled: true
+                    text: swapCanvasAndPreview ? "2D" : "3D"
+                    onClicked: toggleCanvasPreviewSwap()
+
+                    background: Rectangle {
+                        color: parent.hovered ? "#128947"
+                                              : (parent.pressed ? "#3B3B3B" : "#2A2A2A")
+                        border.color: "#000000"
+                        border.width: 2
+                        antialiasing: false
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
+                            anchors.top: parent.top
+                            anchors.topMargin: 2
+                            height: 2
+                            color: "#FFFFFF"
+                            opacity: 0.22
+                            antialiasing: false
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            height: 2
+                            color: "#000000"
+                            opacity: 0.28
+                            antialiasing: false
+                        }
+                    }
+
+                    contentItem: Text {
+                        text: viewportModeToggle.text
+                        color: "#EDEDED"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+                }
+
+                Button {
+                    id: overlayDisableToggle
+                    visible: showOverlayToggleButton
+                    anchors.top: viewportModeToggle.bottom
+                    anchors.right: parent.right
+                    anchors.topMargin: 8
+                    anchors.rightMargin: 12
+                    z: 4
+                    implicitWidth: 96
+                    implicitHeight: 28
+                    padding: 0
+                    hoverEnabled: true
+                    text: overlayDisabledFor3DPaint ? "Overlay Off" : "Overlay On"
+                    onClicked: setOverlayDisabledFor3DPaint(!overlayDisabledFor3DPaint)
+
+                    background: Rectangle {
+                        color: parent.hovered ? "#128947"
+                                              : (parent.pressed ? "#3B3B3B" : "#2A2A2A")
+                        border.color: "#000000"
+                        border.width: 2
+                        antialiasing: false
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
+                            anchors.top: parent.top
+                            anchors.topMargin: 2
+                            height: 2
+                            color: "#FFFFFF"
+                            opacity: 0.22
+                            antialiasing: false
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            height: 2
+                            color: "#000000"
+                            opacity: 0.28
+                            antialiasing: false
+                        }
+                    }
+
+                    contentItem: Text {
+                        text: overlayDisableToggle.text
+                        color: "#EDEDED"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 12
+                        font.bold: true
                     }
                 }
 
@@ -1572,8 +1941,26 @@ Item {
                 Shortcut {
                     sequence: "Tab"
                     enabled: !isAnyInlineEditorActive()
+                             && !layersTabButton.activeFocus
+                             && !settingsTabButton.activeFocus
                     onActivated: toggleCanvasPreviewSwap()
                 }
+
+                Shortcut {
+                    sequence: "Ctrl+R"
+                    onActivated: setOverlayDisabledFor3DPaint(!overlayDisabledFor3DPaint)
+                }
+
+                Shortcut { sequence: "1"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(1) }
+                Shortcut { sequence: "2"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(2) }
+                Shortcut { sequence: "3"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(3) }
+                Shortcut { sequence: "4"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(4) }
+                Shortcut { sequence: "5"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(5) }
+                Shortcut { sequence: "6"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(6) }
+                Shortcut { sequence: "7"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(7) }
+                Shortcut { sequence: "8"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(8) }
+                Shortcut { sequence: "9"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(9) }
+                Shortcut { sequence: "0"; enabled: !isAnyInlineEditorActive(); onActivated: applyLayerOpacityShortcut(0) }
             }
 
             Rectangle {
@@ -1608,14 +1995,18 @@ Item {
                             anchors.fill: parent
                             color: "#151515"
                             antialiasing: false
-                            property real orbitYaw: 28
-                            property real orbitPitch: -6
-                            property real panX: 0
-                            property real panY: -54
-                            property real cameraDistance: 220
+                            property real orbitYaw: editorRoot.defaultPreviewOrbitYaw
+                            property real orbitPitch: editorRoot.defaultPreviewOrbitPitch
+                            property real panX: editorRoot.defaultPreviewPanX
+                            property real panY: editorRoot.defaultPreviewPanY
+                            property real cameraDistance: editorRoot.defaultPreviewCameraDistance
                             property point lastMousePos: Qt.point(0, 0)
                             property int dragMode: 0 // 0 none, 1 rotate (RMB), 2 move (MMB)
                             property bool isPainting3D: false
+                            property var lastPaintTexPoint: null
+                            property string paintLayerKind: "Base"
+                            property bool paintForceBaseLayer: false
+                            readonly property int maxContinuousPaintJump: 24
                             function applyMaterialFixes(node) {
                                 if (!node) {
                                     return
@@ -1631,10 +2022,13 @@ Item {
                                             mat.cullMode = Material.BackFaceCulling
                                         }
                                         if (mat && mat.alphaMode !== undefined) {
-                                            mat.alphaMode = PrincipledMaterial.Mask
+                                            mat.alphaMode = PrincipledMaterial.Blend
                                         }
                                         if (mat && mat.alphaCutoff !== undefined) {
-                                            mat.alphaCutoff = 0.5
+                                            mat.alphaCutoff = 0.0
+                                        }
+                                        if (mat && mat.depthDrawMode !== undefined) {
+                                            mat.depthDrawMode = Material.OpaquePrePassDepthDraw
                                         }
                                         if (mat && mat.metalness !== undefined) {
                                             mat.metalness = 0.0
@@ -1661,18 +2055,315 @@ Item {
                                 }
                             }
 
+                            function toView3DPickPoint(viewX, viewY) {
+                                var mapped = mapToItem(previewView3D, viewX, viewY)
+                                if (!mapped || !isFinite(mapped.x) || !isFinite(mapped.y)) {
+                                    return null
+                                }
+                                return mapped
+                            }
+
                             function pickTexturePoint(viewX, viewY) {
-                                var result = previewView3D.pick(viewX, viewY)
-                                if (!result || !result.objectHit || !result.uvPosition) {
+                                if (!isFinite(viewX) || !isFinite(viewY)) {
+                                    return null
+                                }
+                                var pickPoint = toView3DPickPoint(viewX, viewY)
+                                if (!pickPoint) {
+                                    return null
+                                }
+                                var result = previewView3D.pick(pickPoint.x, pickPoint.y)
+                                if (!result || !result.objectHit || !result.position || !result.normal) {
                                     return null
                                 }
                                 var textureWidth = 64
                                 var textureHeight = appController.editorPresenter.projectFormat === "64x32" ? 32 : 64
-                                var u = Math.max(0, Math.min(1, result.uvPosition.x))
-                                var v = Math.max(0, Math.min(1, result.uvPosition.y))
-                                var px = Math.max(0, Math.min(textureWidth - 1, Math.floor(u * textureWidth)))
-                                var py = Math.max(0, Math.min(textureHeight - 1, Math.floor((1 - v) * textureHeight)))
-                                return Qt.point(px, py)
+                                var clamp01 = function(value) {
+                                    if (!isFinite(value)) {
+                                        return 0
+                                    }
+                                    return Math.max(0.0, Math.min(1.0, value))
+                                }
+
+                                var meshName = String(result.objectHit.objectName || "").toLowerCase()
+                                var isOverlayMesh = function(name) {
+                                    return name.indexOf("hat.") === 0
+                                            || name.indexOf("jacket.") === 0
+                                            || name.indexOf("sleeve.") !== -1
+                                            || name.indexOf("pants.") !== -1
+                                }
+
+                                var faceFromNormal = function(normal) {
+                                    var ax = Math.abs(normal.x)
+                                    var ay = Math.abs(normal.y)
+                                    var az = Math.abs(normal.z)
+                                    if (ax >= ay && ax >= az) {
+                                        return normal.x >= 0 ? "right" : "left"
+                                    }
+                                    if (ay >= ax && ay >= az) {
+                                        return normal.y >= 0 ? "top" : "bottom"
+                                    }
+                                    return normal.z >= 0 ? "front" : "back"
+                                }
+
+                                var atlasForMesh = function(name, texHeight) {
+                                    var atlas64 = {
+                                        "head.001": {
+                                            top:    { x: 8, y: 0, w: 8, h: 8 },
+                                            bottom: { x: 16, y: 0, w: 8, h: 8 },
+                                            left:   { x: 0, y: 8, w: 8, h: 8 },
+                                            front:  { x: 8, y: 8, w: 8, h: 8 },
+                                            right:  { x: 16, y: 8, w: 8, h: 8 },
+                                            back:   { x: 24, y: 8, w: 8, h: 8 },
+                                            layerKind: "Base"
+                                        },
+                                        "hat.001": {
+                                            top:    { x: 40, y: 0, w: 8, h: 8 },
+                                            bottom: { x: 48, y: 0, w: 8, h: 8 },
+                                            left:   { x: 32, y: 8, w: 8, h: 8 },
+                                            front:  { x: 40, y: 8, w: 8, h: 8 },
+                                            right:  { x: 48, y: 8, w: 8, h: 8 },
+                                            back:   { x: 56, y: 8, w: 8, h: 8 },
+                                            layerKind: "Overlay"
+                                        },
+                                        "body.001": {
+                                            top:    { x: 20, y: 16, w: 8, h: 4 },
+                                            bottom: { x: 28, y: 16, w: 8, h: 4 },
+                                            left:   { x: 16, y: 20, w: 4, h: 12 },
+                                            front:  { x: 20, y: 20, w: 8, h: 12 },
+                                            right:  { x: 28, y: 20, w: 4, h: 12 },
+                                            back:   { x: 32, y: 20, w: 8, h: 12 },
+                                            layerKind: "Base"
+                                        },
+                                        "jacket.001": {
+                                            top:    { x: 20, y: 32, w: 8, h: 4 },
+                                            bottom: { x: 28, y: 32, w: 8, h: 4 },
+                                            left:   { x: 16, y: 36, w: 4, h: 12 },
+                                            front:  { x: 20, y: 36, w: 8, h: 12 },
+                                            right:  { x: 28, y: 36, w: 4, h: 12 },
+                                            back:   { x: 32, y: 36, w: 8, h: 12 },
+                                            layerKind: "Overlay"
+                                        },
+                                        "right_hand.001": {
+                                            top:    { x: 44, y: 16, w: 4, h: 4 },
+                                            bottom: { x: 48, y: 16, w: 4, h: 4 },
+                                            left:   { x: 40, y: 20, w: 4, h: 12 },
+                                            front:  { x: 44, y: 20, w: 4, h: 12 },
+                                            right:  { x: 48, y: 20, w: 4, h: 12 },
+                                            back:   { x: 52, y: 20, w: 4, h: 12 },
+                                            layerKind: "Base"
+                                        },
+                                        "right_sleeve.001": {
+                                            top:    { x: 44, y: 32, w: 4, h: 4 },
+                                            bottom: { x: 48, y: 32, w: 4, h: 4 },
+                                            left:   { x: 40, y: 36, w: 4, h: 12 },
+                                            front:  { x: 44, y: 36, w: 4, h: 12 },
+                                            right:  { x: 48, y: 36, w: 4, h: 12 },
+                                            back:   { x: 52, y: 36, w: 4, h: 12 },
+                                            layerKind: "Overlay"
+                                        },
+                                        "left_hand.001": {
+                                            top:    { x: 36, y: 48, w: 4, h: 4 },
+                                            bottom: { x: 40, y: 48, w: 4, h: 4 },
+                                            left:   { x: 32, y: 52, w: 4, h: 12 },
+                                            front:  { x: 36, y: 52, w: 4, h: 12 },
+                                            right:  { x: 40, y: 52, w: 4, h: 12 },
+                                            back:   { x: 44, y: 52, w: 4, h: 12 },
+                                            layerKind: "Base"
+                                        },
+                                        "left_sleeve.001": {
+                                            top:    { x: 52, y: 48, w: 4, h: 4 },
+                                            bottom: { x: 56, y: 48, w: 4, h: 4 },
+                                            left:   { x: 48, y: 52, w: 4, h: 12 },
+                                            front:  { x: 52, y: 52, w: 4, h: 12 },
+                                            right:  { x: 56, y: 52, w: 4, h: 12 },
+                                            back:   { x: 60, y: 52, w: 4, h: 12 },
+                                            layerKind: "Overlay"
+                                        },
+                                        "right_leg.001": {
+                                            top:    { x: 4, y: 16, w: 4, h: 4 },
+                                            bottom: { x: 8, y: 16, w: 4, h: 4 },
+                                            left:   { x: 0, y: 20, w: 4, h: 12 },
+                                            front:  { x: 4, y: 20, w: 4, h: 12 },
+                                            right:  { x: 8, y: 20, w: 4, h: 12 },
+                                            back:   { x: 12, y: 20, w: 4, h: 12 },
+                                            layerKind: "Base"
+                                        },
+                                        "right_pants.001": {
+                                            top:    { x: 4, y: 32, w: 4, h: 4 },
+                                            bottom: { x: 8, y: 32, w: 4, h: 4 },
+                                            left:   { x: 0, y: 36, w: 4, h: 12 },
+                                            front:  { x: 4, y: 36, w: 4, h: 12 },
+                                            right:  { x: 8, y: 36, w: 4, h: 12 },
+                                            back:   { x: 12, y: 36, w: 4, h: 12 },
+                                            layerKind: "Overlay"
+                                        },
+                                        "left_leg.001": {
+                                            top:    { x: 20, y: 48, w: 4, h: 4 },
+                                            bottom: { x: 24, y: 48, w: 4, h: 4 },
+                                            left:   { x: 16, y: 52, w: 4, h: 12 },
+                                            front:  { x: 20, y: 52, w: 4, h: 12 },
+                                            right:  { x: 24, y: 52, w: 4, h: 12 },
+                                            back:   { x: 28, y: 52, w: 4, h: 12 },
+                                            layerKind: "Base"
+                                        },
+                                        "left_pants.001": {
+                                            top:    { x: 4, y: 48, w: 4, h: 4 },
+                                            bottom: { x: 8, y: 48, w: 4, h: 4 },
+                                            left:   { x: 0, y: 52, w: 4, h: 12 },
+                                            front:  { x: 4, y: 52, w: 4, h: 12 },
+                                            right:  { x: 8, y: 52, w: 4, h: 12 },
+                                            back:   { x: 12, y: 52, w: 4, h: 12 },
+                                            layerKind: "Overlay"
+                                        }
+                                    }
+                                    if (texHeight === 32) {
+                                        if (name === "left_hand.001") {
+                                            return atlas64["right_hand.001"]
+                                        }
+                                        if (name === "left_leg.001") {
+                                            return atlas64["right_leg.001"]
+                                        }
+                                        if (name === "left_sleeve.001"
+                                                || name === "right_sleeve.001"
+                                                || name === "left_pants.001"
+                                                || name === "right_pants.001"
+                                                || name === "jacket.001") {
+                                            return null
+                                        }
+                                    }
+                                    return atlas64[name] || null
+                                }
+
+                                var atlas = atlasForMesh(meshName, textureHeight)
+                                if (!atlas) {
+                                    return null
+                                }
+
+                                var layerKind = atlas.layerKind
+                                if (editorRoot.overlayDisabledFor3DPaint && isOverlayMesh(meshName)) {
+                                    return null
+                                }
+                                if (editorRoot.overlayDisabledFor3DPaint) {
+                                    layerKind = "Base"
+                                }
+                                var face = faceFromNormal(result.normal)
+                                var rect = atlas[face]
+                                if (!rect) {
+                                    return null
+                                }
+
+                                var bounds = result.objectHit.bounds
+                                if (!bounds || !bounds.minimum || !bounds.maximum) {
+                                    return null
+                                }
+                                var minB = bounds.minimum
+                                var maxB = bounds.maximum
+                                var sx = Math.max(1e-6, maxB.x - minB.x)
+                                var sy = Math.max(1e-6, maxB.y - minB.y)
+                                var sz = Math.max(1e-6, maxB.z - minB.z)
+                                var nx = clamp01((result.position.x - minB.x) / sx)
+                                var ny = clamp01((result.position.y - minB.y) / sy)
+                                var nz = clamp01((result.position.z - minB.z) / sz)
+
+                                var fu = 0
+                                var fv = 0
+                                if (face === "front") {
+                                    fu = nx
+                                    fv = 1 - ny
+                                } else if (face === "back") {
+                                    fu = 1 - nx
+                                    fv = 1 - ny
+                                } else if (face === "right") {
+                                    fu = 1 - nz
+                                    fv = 1 - ny
+                                } else if (face === "left") {
+                                    fu = nz
+                                    fv = 1 - ny
+                                } else if (face === "top") {
+                                    fu = nx
+                                    fv = nz
+                                } else if (face === "bottom") {
+                                    fu = nx
+                                    fv = 1 - nz
+                                }
+
+                                var px = rect.x + Math.round(clamp01(fu) * (rect.w - 1))
+                                var py = rect.y + Math.round(clamp01(fv) * (rect.h - 1))
+                                px = Math.max(0, Math.min(textureWidth - 1, px))
+                                py = Math.max(0, Math.min(textureHeight - 1, py))
+                                return { x: px, y: py, layerKind: layerKind }
+                            }
+
+                            function beginPaintStrokeFromView(viewX, viewY) {
+                                var texPoint = pickTexturePoint(viewX, viewY)
+                                if (!texPoint) {
+                                    isPainting3D = false
+                                    lastPaintTexPoint = null
+                                    return false
+                                }
+                                paintForceBaseLayer = editorRoot.overlayDisabledFor3DPaint
+                                paintLayerKind = paintForceBaseLayer ? "Base" : texPoint.layerKind
+                                lastPaintTexPoint = texPoint
+                                isPainting3D = true
+                                applyStrokeForSelectedLayer("begin",
+                                                            texPoint.x,
+                                                            texPoint.y,
+                                                            paintForceBaseLayer,
+                                                            paintLayerKind)
+                                return true
+                            }
+
+                            function continuePaintStrokeFromView(viewX, viewY) {
+                                if (!isPainting3D) {
+                                    return
+                                }
+                                var texPoint = pickTexturePoint(viewX, viewY)
+                                if (!texPoint) {
+                                    return
+                                }
+                                if (lastPaintTexPoint) {
+                                    var dx = Math.abs(texPoint.x - lastPaintTexPoint.x)
+                                    var dy = Math.abs(texPoint.y - lastPaintTexPoint.y)
+                                    if (dx + dy > maxContinuousPaintJump) {
+                                        applyStrokeForSelectedLayer("end",
+                                                                    lastPaintTexPoint.x,
+                                                                    lastPaintTexPoint.y,
+                                                                    paintForceBaseLayer,
+                                                                    paintLayerKind)
+                                        applyStrokeForSelectedLayer("begin",
+                                                                    texPoint.x,
+                                                                    texPoint.y,
+                                                                    paintForceBaseLayer,
+                                                                    paintLayerKind)
+                                        lastPaintTexPoint = texPoint
+                                        return
+                                    }
+                                }
+                                lastPaintTexPoint = texPoint
+                                applyStrokeForSelectedLayer("continue",
+                                                            texPoint.x,
+                                                            texPoint.y,
+                                                            paintForceBaseLayer,
+                                                            paintLayerKind)
+                            }
+
+                            function endPaintStrokeFromView(viewX, viewY) {
+                                if (!isPainting3D) {
+                                    return
+                                }
+                                var texPoint = pickTexturePoint(viewX, viewY)
+                                if (!texPoint) {
+                                    texPoint = lastPaintTexPoint
+                                }
+                                if (texPoint) {
+                                    applyStrokeForSelectedLayer("end",
+                                                                texPoint.x,
+                                                                texPoint.y,
+                                                                paintForceBaseLayer,
+                                                                paintLayerKind)
+                                }
+                                isPainting3D = false
+                                lastPaintTexPoint = null
                             }
 
                             Texture {
@@ -1777,16 +2468,12 @@ Item {
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                 onPressed: function(mouse) {
                                     if (mouse.button === Qt.LeftButton) {
-                                        var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
-                                        if (texPoint) {
-                                            previewViewport.isPainting3D = true
-                                            applyStrokeForSelectedLayer("begin", texPoint.x, texPoint.y)
-                                        } else {
-                                            previewViewport.isPainting3D = false
-                                        }
+                                        previewViewport.beginPaintStrokeFromView(mouse.x, mouse.y)
                                     } else if (mouse.button === Qt.RightButton) {
+                                        previewViewport.isPainting3D = false
                                         previewViewport.dragMode = 1
                                     } else if (mouse.button === Qt.MiddleButton) {
+                                        previewViewport.isPainting3D = false
                                         previewViewport.dragMode = 2
                                     } else {
                                         previewViewport.dragMode = 0
@@ -1796,10 +2483,7 @@ Item {
                                 onPositionChanged: function(mouse) {
                                     if (previewViewport.dragMode === 0) {
                                         if (previewViewport.isPainting3D && (mouse.buttons & Qt.LeftButton)) {
-                                            var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
-                                            if (texPoint) {
-                                                applyStrokeForSelectedLayer("continue", texPoint.x, texPoint.y)
-                                            }
+                                            previewViewport.continuePaintStrokeFromView(mouse.x, mouse.y)
                                         }
                                         return
                                     }
@@ -1816,16 +2500,12 @@ Item {
                                 }
                                 onReleased: function(mouse) {
                                     if (previewViewport.isPainting3D) {
-                                        var texPoint = previewViewport.pickTexturePoint(mouse.x, mouse.y)
-                                        if (texPoint) {
-                                            applyStrokeForSelectedLayer("end", texPoint.x, texPoint.y)
-                                        }
-                                        previewViewport.isPainting3D = false
+                                        previewViewport.endPaintStrokeFromView(mouse.x, mouse.y)
                                     }
                                     previewViewport.dragMode = 0
                                 }
                                 onCanceled: {
-                                    previewViewport.isPainting3D = false
+                                    previewViewport.endPaintStrokeFromView(Number.NaN, Number.NaN)
                                     previewViewport.dragMode = 0
                                 }
                                 onWheel: function(wheel) {
@@ -1833,7 +2513,7 @@ Item {
                                     if (step === 0) {
                                         return
                                     }
-                                    previewViewport.cameraDistance = Math.max(80, Math.min(700, previewViewport.cameraDistance - step * 12))
+                                    previewViewport.cameraDistance = Math.max(120, Math.min(700, previewViewport.cameraDistance - step * 12))
                                     wheel.accepted = true
                                 }
                             }
@@ -1845,15 +2525,21 @@ Item {
                         spacing: 4
 
                         TabButton {
+                            id: layersTabButton
                             Layout.fillWidth: true
                             text: "Layers"
                             active: statusTabIndex === 0
+                            previousTabButton: settingsTabButton
+                            nextTabButton: settingsTabButton
                             onClicked: statusTabIndex = 0
                         }
                         TabButton {
+                            id: settingsTabButton
                             Layout.fillWidth: true
                             text: "Settings"
                             active: statusTabIndex === 1
+                            previousTabButton: layersTabButton
+                            nextTabButton: layersTabButton
                             onClicked: statusTabIndex = 1
                         }
                     }
@@ -2278,6 +2964,53 @@ Item {
                                                     appController.editorPresenter.setBrushSize(Math.round(value))
                                                     toolSizeInputText = String(Math.round(value))
                                                     editingToolSizeValue = false
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: !editingBrushRoundingValue
+                                            text: "Rounding: " + appController.editorPresenter.brushRounding + "%"
+                                            color: "#D6D6D6"
+                                            font.pixelSize: 11
+
+                                            TapHandler {
+                                                onTapped: beginBrushRoundingEdit()
+                                            }
+                                        }
+
+                                        TextField {
+                                            visible: editingBrushRoundingValue
+                                            Layout.preferredWidth: 88
+                                            text: brushRoundingInputText
+                                            validator: IntValidator { bottom: 0; top: 100 }
+                                            color: "#EDEDED"
+                                            selectByMouse: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            background: Rectangle {
+                                                color: "#3B3B3B"
+                                                border.color: "#000000"
+                                                border.width: 1
+                                                antialiasing: false
+                                            }
+                                            onVisibleChanged: if (visible) forceActiveFocus()
+                                            onAccepted: commitBrushRounding(text)
+                                            onEditingFinished: if (visible) commitBrushRounding(text)
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 0
+                                                to: 100
+                                                stepSize: 1
+                                                value: appController.editorPresenter.brushRounding
+                                                onMoved: {
+                                                    appController.editorPresenter.setBrushRounding(Math.round(value))
+                                                    brushRoundingInputText = String(Math.round(value))
+                                                    editingBrushRoundingValue = false
                                                 }
                                             }
                                         }

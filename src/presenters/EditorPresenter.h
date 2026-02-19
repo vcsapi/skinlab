@@ -24,6 +24,7 @@ class EditorPresenter : public QObject {
     Q_PROPERTY(QString activeTool READ activeTool NOTIFY toolChanged)
     Q_PROPERTY(int brushSize READ brushSize NOTIFY toolChanged)
     Q_PROPERTY(int brushOpacity READ brushOpacity NOTIFY toolChanged)
+    Q_PROPERTY(int brushRounding READ brushRounding NOTIFY toolChanged)
     Q_PROPERTY(bool mirrorEnabled READ mirrorEnabled NOTIFY toolChanged)
     Q_PROPERTY(QString mirrorMode READ mirrorMode NOTIFY toolChanged)
     Q_PROPERTY(bool fillContiguous READ fillContiguous NOTIFY toolChanged)
@@ -62,6 +63,7 @@ public:
     [[nodiscard]] QString activeTool() const;
     [[nodiscard]] int brushSize() const;
     [[nodiscard]] int brushOpacity() const;
+    [[nodiscard]] int brushRounding() const;
     [[nodiscard]] bool mirrorEnabled() const;
     [[nodiscard]] QString mirrorMode() const;
     [[nodiscard]] bool fillContiguous() const;
@@ -95,10 +97,12 @@ public:
     Q_INVOKABLE bool saveProject(const QString &directoryPath = QString(),
                                  const QString &projectName = QString());
     Q_INVOKABLE bool exportPng(const QString &path);
+    void applySkinLabDefaultTemplate();
 
     Q_INVOKABLE void setTool(const QString &tool);
     Q_INVOKABLE void setBrushSize(int size);
     Q_INVOKABLE void setBrushOpacity(int percent);
+    Q_INVOKABLE void setBrushRounding(int percent);
     Q_INVOKABLE void setTolerance(int tolerance);
     Q_INVOKABLE void setMirrorEnabled(bool enabled);
     Q_INVOKABLE void setMirrorMode(const QString &mode);

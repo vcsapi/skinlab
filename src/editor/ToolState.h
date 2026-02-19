@@ -39,6 +39,7 @@ struct ToolState {
     ToolKind activeTool {ToolKind::Brush};
     int brushSize {1};
     int brushOpacityPercent {100};
+    int brushRoundingPercent {0};
     int tolerance {30};
     bool mirrorEnabled {false};
     bool mirrorLimbPairs {false};

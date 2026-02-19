@@ -117,7 +117,7 @@ Item {
                 onClicked: createRequested()
             }
 
-            TextOnlyBannerButton {
+            TextOnlyBannerButton {/*  */
                 text: "Import"
                 fixedWidth: newProjectButton.width
                 fixedHeight: newProjectButton.height

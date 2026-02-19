@@ -8,7 +8,11 @@ namespace skinlab {
 
 class BrushOp {
 public:
-    static void apply(SkinTexture &texture, const PixelPoint &point, int size, const PixelColor &color);
+    static void apply(SkinTexture &texture,
+                      const PixelPoint &point,
+                      int size,
+                      int roundingPercent,
+                      const PixelColor &color);
 };
 
 }

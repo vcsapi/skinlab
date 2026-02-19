@@ -1,0 +1,8 @@
+  [Desktop Entry]
+  Type=Application
+  Name=SkinLab
+  Exec=appSkinLab
+  Icon=skinlab
+  Categories=Graphics;
+  Terminal=false
+  EOF

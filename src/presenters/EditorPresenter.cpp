@@ -258,6 +258,11 @@ int EditorPresenter::brushOpacity() const
     return m_session.editorState.tool.brushOpacityPercent;
 }
 
+int EditorPresenter::brushRounding() const
+{
+    return m_session.editorState.tool.brushRoundingPercent;
+}
+
 bool EditorPresenter::mirrorEnabled() const
 {
     return m_session.editorState.tool.mirrorEnabled;
@@ -603,6 +608,47 @@ bool EditorPresenter::exportPng(const QString &path)
     return true;
 }
 
+void EditorPresenter::applySkinLabDefaultTemplate()
+{
+    if (!m_hasProject) {
+        return;
+    }
+
+    QImage source(QStringLiteral(":/qt/qml/SkinLab/assets/uv/def.png"));
+    if (source.isNull()) {
+        source = QImage(QStringLiteral("assets/uv/def.png"));
+    }
+    if (source.isNull()) {
+        setError(QStringLiteral("Failed to load SkinLab default template."));
+        return;
+    }
+
+    QImage templateImage = source.convertToFormat(QImage::Format_RGBA8888);
+    if (templateImage.width() != m_session.project.textureWidth()
+        || templateImage.height() != m_session.project.textureHeight()) {
+        templateImage = templateImage.scaled(m_session.project.textureWidth(),
+                                             m_session.project.textureHeight(),
+                                             Qt::IgnoreAspectRatio,
+                                             Qt::FastTransformation);
+    }
+
+    SkinProject imported;
+    const ValidationResult result = ImportService::importImage(templateImage,
+                                                               m_session.project.name,
+                                                               imported);
+    if (!result.ok) {
+        setError(result.errors.join("\n"));
+        return;
+    }
+
+    imported.format = m_session.project.format;
+    imported.model = m_session.project.model;
+    imported.name = m_session.project.name;
+    imported.filePath = m_session.project.filePath;
+
+    applyImportedProject(imported);
+}
+
 void EditorPresenter::setTool(const QString &tool)
 {
     if (tool == "Brush") {
@@ -632,6 +678,12 @@ void EditorPresenter::setBrushSize(int size)
 void EditorPresenter::setBrushOpacity(int percent)
 {
     m_session.editorState.tool.brushOpacityPercent = qBound(0, percent, 100);
+    emit toolChanged();
+}
+
+void EditorPresenter::setBrushRounding(int percent)
+{
+    m_session.editorState.tool.brushRoundingPercent = qBound(0, percent, 100);
     emit toolChanged();
 }
 
@@ -1266,11 +1318,18 @@ void EditorPresenter::applyAt(const PixelPoint &point)
     {
         PixelColor brushColor = m_activeColor;
         brushColor.a = (brushColor.a * m_session.editorState.tool.brushOpacityPercent) / 100;
-        BrushOp::apply(layer->texture, point, m_session.editorState.tool.brushSize, brushColor);
+        BrushOp::apply(layer->texture,
+                       point,
+                       m_session.editorState.tool.brushSize,
+                       m_session.editorState.tool.brushRoundingPercent,
+                       brushColor);
         break;
     }
     case ToolKind::Eraser:
-        EraseOp::apply(layer->texture, point, m_session.editorState.tool.brushSize);
+        EraseOp::apply(layer->texture,
+                       point,
+                       m_session.editorState.tool.brushSize,
+                       m_session.editorState.tool.brushRoundingPercent);
         break;
     case ToolKind::Fill:
         if (m_session.editorState.tool.fillContiguous) {
@@ -1309,9 +1368,16 @@ void EditorPresenter::applyAt(const PixelPoint &point)
             if (activeTool == ToolKind::Brush) {
                 PixelColor brushColor = m_activeColor;
                 brushColor.a = (brushColor.a * m_session.editorState.tool.brushOpacityPercent) / 100;
-                BrushOp::apply(layer->texture, mirrored, m_session.editorState.tool.brushSize, brushColor);
+                BrushOp::apply(layer->texture,
+                               mirrored,
+                               m_session.editorState.tool.brushSize,
+                               m_session.editorState.tool.brushRoundingPercent,
+                               brushColor);
             } else if (activeTool == ToolKind::Eraser) {
-                EraseOp::apply(layer->texture, mirrored, m_session.editorState.tool.brushSize);
+                EraseOp::apply(layer->texture,
+                               mirrored,
+                               m_session.editorState.tool.brushSize,
+                               m_session.editorState.tool.brushRoundingPercent);
             }
         }
     }

@@ -7,6 +7,7 @@ Item {
     id: root
     signal backRequested()
     signal createRequested()
+    signal chooseImportFileRequested()
 
     component SetupRadioButton: RadioButton {
         id: control
@@ -203,35 +204,45 @@ Item {
 
                     TextField {
                         Layout.fillWidth: true
+                        visible: appController.newProjectPresenter.templateOption === 2
+                        placeholderText: "No file selected"
+                        placeholderTextColor: "#9CA3AF"
+                        color: "#EDEDED"
+                        readOnly: true
+                        text: appController.newProjectPresenter.importFilePath
+                        background: Rectangle {
+                            radius: 2
+                            color: "#1D1D1D"
+                            border.color: "#4B5563"
+                            border.width: 1
+                        }
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        visible: appController.newProjectPresenter.templateOption === 2
+                        text: "Choose PNG file"
+                        onClicked: root.chooseImportFileRequested()
+                    }
+
+                    TextField {
+                        id: nicknameField
+                        Layout.fillWidth: true
                         visible: appController.newProjectPresenter.templateOption === 3
                         placeholderText: "Username"
+                        placeholderTextColor: "#9CA3AF"
                         color: "#EDEDED"
+                        selectionColor: "#374151"
+                        selectedTextColor: "#FFFFFF"
+                        background: Rectangle {
+                            radius: 2
+                            color: "#1D1D1D"
+                            border.color: "#4B5563"
+                            border.width: 1
+                        }
                         text: appController.newProjectPresenter.importUsername
                         onTextChanged: appController.newProjectPresenter.importUsername = text
-                    }
-
-                    Item { Layout.preferredHeight: 4 }
-
-                    Text {
-                        text: "Model"
-                        color: "#EDEDED"
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
-
-                    ButtonGroup { id: modelGroup }
-
-                    SetupRadioButton {
-                        text: "Steve"
-                        checked: appController.newProjectPresenter.model === 0
-                        ButtonGroup.group: modelGroup
-                        onClicked: appController.newProjectPresenter.model = 0
-                    }
-                    SetupRadioButton {
-                        text: "Alex"
-                        checked: appController.newProjectPresenter.model === 1
-                        ButtonGroup.group: modelGroup
-                        onClicked: appController.newProjectPresenter.model = 1
+                        onAccepted: appController.newProjectPresenter.refreshPreview(true)
                     }
 
                     Item { Layout.fillHeight: true }
@@ -245,12 +256,23 @@ Item {
                 border.width: 0
                 antialiasing: false
 
+                SkinPreview3D {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    textureSource: appController.newProjectPresenter.previewTextureDataUrl
+                    projectFormat: appController.newProjectPresenter.previewFormat
+                }
+
                 Text {
-                    anchors.centerIn: parent
-                    text: "3D Preview Area"
-                    color: "#BFBFBF"
-                    font.pixelSize: 18
-                    font.bold: true
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 12
+                    text: appController.newProjectPresenter.previewError
+                    visible: text.length > 0
+                    color: "#FCA5A5"
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: 12
                 }
             }
         }

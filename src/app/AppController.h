@@ -25,8 +25,10 @@ public:
     [[nodiscard]] EditorPresenter *editorPresenter();
 
     Q_INVOKABLE void startNewProject();
-    Q_INVOKABLE void createProjectAndOpenEditor();
+    Q_INVOKABLE bool createProjectAndOpenEditor();
     Q_INVOKABLE bool openRecentProject(const QString &path);
+    Q_INVOKABLE bool importSkinByNicknameAtStartup(const QString &nickname);
+    Q_INVOKABLE bool openPathAtStartup(const QString &path);
 
 private:
     AppRouter m_router;

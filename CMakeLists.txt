@@ -87,6 +87,7 @@ qt_add_qml_module(appSkinLab
         qml/components/ProjectCard.qml
         qml/components/TemplateCard.qml
         qml/components/EmptyState.qml
+        qml/components/SkinPreview3D.qml
     RESOURCES
         assets/icons/tools/fi-sr-pencil.svg
         assets/icons/tools/eraser-fill.svg
@@ -97,7 +98,9 @@ qt_add_qml_module(appSkinLab
         assets/icons/tools/bounding-box.svg
         assets/icons/tools/arrows-move.svg
         assets/icons/app/fi-rs-copy-alt.svg
+        assets/icons/app/Logo.svg
         assets/models/rig.glb
+        assets/uv/def.png
 )
 
 set_target_properties(appSkinLab PROPERTIES

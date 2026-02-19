@@ -33,13 +33,6 @@ Rectangle {
                 currentIndex: appController.newProjectPresenter.format
                 onCurrentIndexChanged: appController.newProjectPresenter.format = currentIndex
             }
-
-            ComboBox {
-                Layout.fillWidth: true
-                model: ["Steve", "Alex"]
-                currentIndex: appController.newProjectPresenter.model
-                onCurrentIndexChanged: appController.newProjectPresenter.model = currentIndex
-            }
         }
     }
 }
